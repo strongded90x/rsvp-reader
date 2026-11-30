@@ -1,0 +1,16 @@
+node_modules/
+.expo/
+dist/
+web-build/
+*.log
+.DS_Store
+.env
+.env.local
+*.orig.*
+
+# Native builds
+/ios/
+/android/
+
+# Expo
+expo-env.d.ts
