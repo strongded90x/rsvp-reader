@@ -1,63 +1,110 @@
-import { XMLParser } from 'fast-xml-parser';
-import { readTextFile, textToWords } from './utils';
+import JSZip from 'jszip';
+import { decodeText } from './bytes';
+import { BookBuilder } from './builder';
+import { walkMarkup, getAttr, plainText } from './markup';
 
-const parser = new XMLParser({
-  ignoreAttributes: false,
-  preserveOrder: false,
-  trimValues: true,
-  // Возвращаем массив, даже если элемент один
-  isArray: (name) => ['section', 'p', 'v', 'subtitle', 'body'].includes(name),
-});
+const BLOCK = new Set([
+  'p', 'v', 'subtitle', 'title', 'text-author', 'epigraph', 'poem', 'stanza', 'cite', 'section',
+  'empty-line', 'table', 'tr', 'annotation', 'date',
+]);
 
-function collectText(node) {
-  // Рекурсивно собираем весь текст из узла FB2, сохраняя абзацы (\n\n).
-  if (node == null) return '';
-  if (typeof node === 'string' || typeof node === 'number') return String(node);
-  if (Array.isArray(node)) return node.map(collectText).join('\n\n');
-
-  let out = '';
-  for (const key of Object.keys(node)) {
-    if (key.startsWith('@_') || key === '#text') continue;
-    const child = node[key];
-    if (key === 'p' || key === 'v' || key === 'subtitle' || key === 'title') {
-      // каждый параграф/строка стиха отделяется \n\n
-      const arr = Array.isArray(child) ? child : [child];
-      for (const c of arr) {
-        out += collectText(c) + '\n\n';
-      }
-    } else {
-      out += collectText(child);
-    }
-  }
-  if (node['#text']) out += node['#text'];
-  return out;
+function firstMatch(src, re) {
+  const m = src.match(re);
+  return m ? m[1] : '';
 }
 
-export async function parseFb2(path) {
-  const raw = await readTextFile(path);
-  const doc = parser.parse(raw);
+export function parseFb2Text(xml) {
+  if (!/<\s*(\w+:)?FictionBook\b/i.test(xml)) throw new Error('Файл FB2 повреждён или не распознан');
 
-  const fb = doc?.FictionBook || doc?.fictionbook;
-  if (!fb) throw new Error('Файл FB2 повреждён или не распознан');
+  // Метаданные — из <title-info>
+  const titleInfo = firstMatch(xml, /<title-info>([\s\S]*?)<\/title-info>/i);
+  const title = plainText(firstMatch(titleInfo, /<book-title>([\s\S]*?)<\/book-title>/i)) || null;
+  const authorBlock = firstMatch(titleInfo, /<author>([\s\S]*?)<\/author>/i);
+  const author =
+    [
+      plainText(firstMatch(authorBlock, /<first-name>([\s\S]*?)<\/first-name>/i)),
+      plainText(firstMatch(authorBlock, /<last-name>([\s\S]*?)<\/last-name>/i)),
+    ]
+      .filter(Boolean)
+      .join(' ') ||
+    plainText(firstMatch(authorBlock, /<nickname>([\s\S]*?)<\/nickname>/i)) ||
+    null;
 
-  // Метаданные
-  const titleInfo = fb?.description?.['title-info'] || {};
-  const title = collectText(titleInfo['book-title'])?.trim() || null;
+  // Тело без картинок (<binary> — это base64, мегабайты мусора)
+  const bodyStart = xml.search(/<body[\s>]/i);
+  const body = (bodyStart >= 0 ? xml.slice(bodyStart) : xml).replace(/<binary[\s\S]*?<\/binary>/gi, '');
 
-  let author = null;
-  const a = titleInfo.author;
-  if (a) {
-    const aNode = Array.isArray(a) ? a[0] : a;
-    const first = collectText(aNode['first-name'])?.trim() || '';
-    const last = collectText(aNode['last-name'])?.trim() || '';
-    author = [first, last].filter(Boolean).join(' ') || null;
+  const b = new BookBuilder();
+  let skipDepth = 0; // body name="notes" — сноски, не читаем
+  let sectionDepth = 0;
+  let titleCapture = null;
+
+  walkMarkup(body, {
+    onOpen: (n, attrs, self) => {
+      if (n === 'body') {
+        const name = getAttr(attrs, 'name');
+        if (name && /notes|comments|footnotes/i.test(name)) skipDepth++;
+        return;
+      }
+      if (skipDepth) return;
+      if (n === 'section' && !self) sectionDepth++;
+      if (n === 'title' && !self && sectionDepth > 0) titleCapture = { text: '', at: -1 };
+      if (n === 'a' && /type\s*=\s*["']note["']/i.test(attrs) && !self) {
+        // ссылка на сноску [1] — пропускаем
+        skipDepth++;
+        b._noteLink = true;
+        return;
+      }
+      if (BLOCK.has(n)) b.breakParagraph();
+      if (titleCapture && titleCapture.at < 0) titleCapture.at = b.position();
+    },
+    onClose: (n) => {
+      if (n === 'body') {
+        if (skipDepth) skipDepth--;
+        return;
+      }
+      if (n === 'a' && b._noteLink) {
+        b._noteLink = false;
+        if (skipDepth) skipDepth--;
+        return;
+      }
+      if (skipDepth) return;
+      if (BLOCK.has(n)) b.breakParagraph();
+      if (n === 'title' && titleCapture) {
+        const t = titleCapture.text.replace(/\s+/g, ' ').trim();
+        if (t) b.chapters.push({ title: t.slice(0, 120), index: titleCapture.at, level: Math.max(1, sectionDepth) });
+        titleCapture = null;
+      }
+      if (n === 'section' && sectionDepth > 0) sectionDepth--;
+    },
+    onText: (t) => {
+      if (skipDepth) return;
+      if (titleCapture) titleCapture.text += t + ' ';
+      b.text(t);
+    },
+  });
+
+  const result = b.finish();
+  if (!result.words.length) throw new Error('В FB2 не найден текст');
+  // Склеиваем «Часть первая» + «Глава 1» на одной позиции
+  const chapters = [];
+  for (const c of result.chapters.sort((x, y) => x.index - y.index)) {
+    const last = chapters[chapters.length - 1];
+    if (last && last.index === c.index) last.title = `${last.title}. ${c.title}`.slice(0, 120);
+    else chapters.push(c);
   }
+  return { title, author, ...result, chapters };
+}
 
-  // Основной текст
-  const bodies = fb.body ? (Array.isArray(fb.body) ? fb.body : [fb.body]) : [];
-  const bodyText = bodies.map(collectText).join('\n\n');
+export function parseFb2Bytes(bytes) {
+  return parseFb2Text(decodeText(bytes));
+}
 
-  const { words, paragraphBreaks } = textToWords(bodyText);
-
-  return { title, author, words, paragraphBreaks };
+/** .fb2.zip — архив с одной книгой внутри (так раздают почти все библиотеки). */
+export async function parseFb2ZipBytes(bytes) {
+  const zip = await JSZip.loadAsync(bytes);
+  const name = Object.keys(zip.files).find((k) => /\.fb2$/i.test(k) && !zip.files[k].dir);
+  if (!name) throw new Error('В архиве нет файла .fb2');
+  const inner = await zip.file(name).async('uint8array');
+  return parseFb2Bytes(inner);
 }

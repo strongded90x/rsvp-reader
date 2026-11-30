@@ -46,18 +46,24 @@
 
 ### Возможности
 
-- 📖 **Форматы:** TXT, EPUB, FB2 (PDF — в планах)
-- ⚡ **RSVP-чтение** с подсветкой опорной буквы и якорными линиями
-- 🎯 **Умный тайминг:** длинные слова и конец предложения чуть длиннее — даёт паузу-вдох
-- 🎚️ **Скорость от 100 до 800 WPM** + 4 пресета (Медленно / Комфорт / Быстро / Спринт)
-- 📊 **Прогресс по каждой книге** с автосохранением и оценкой времени до конца
-- 📚 **Библиотека** с возможностью переименовать или удалить книгу
-- 🌓 **Темы:** светлая / тёмная / как в системе
-- 🤚 **Жесты:** свайп влево/вправо — ±10 слов, вверх/вниз — переход по абзацам, тап — пуск/пауза
-- 🔢 **Отсчёт 3-2-1** перед стартом, чтобы глаз успел занять позицию
-- 💡 **Экран не гаснет** во время чтения, пауза при сворачивании
-- 📈 **Статистика:** сколько слов прочитано, время чтения, средняя скорость
-- 📳 **Тактильный отклик** на ключевых действиях
+- 📖 **Форматы:** TXT, EPUB, FB2, FB2.ZIP, PDF (с текстовым слоем) — всё разбирается на чистом JS, без нативных модулей
+- 🔤 **Кодировки:** UTF-8, UTF-16, windows-1251, KOI8-R — старые русские TXT/FB2 открываются без «кракозябр»
+- 📋 **Вставка текста** — статья, письмо, конспект прямо из буфера обмена
+- 📲 **«Открыть с помощью…»** — книги из Telegram или файлового менеджера открываются сразу в читалке
+- ⚡ **RSVP-чтение:** опорная буква всегда в одной точке экрана, засечки на якорных линиях, длинные слова ужимаются
+- 🎯 **Умный тайминг:** длинные слова, цифры, запятые, конец предложения и абзаца — каждому своя пауза
+- 🚀 **Плавный разгон** после паузы и отсчёт 3-2-1 (оба отключаются)
+- 👀 **Контекст на паузе:** абзац вокруг слова, тап по любому слову — перейти к нему
+- 🗂 **Оглавление и перемотка:** главы из EPUB/FB2, закладок PDF и строк «Глава N» в TXT, ползунок по всей книге
+- 🎚️ **Скорость 100–1000 WPM** + пресеты, кнопки ±25 прямо в читалке
+- 📊 **Прогресс по каждой книге** с автосохранением, оценкой времени до конца и отметкой «прочитана»
+- 📚 **Библиотека:** поиск, переименование, удаление, «Продолжить чтение»
+- 🌓 **Темы:** светлая / сепия / тёмная / как в системе; три гарнитуры
+- 📈 **Статистика:** слова за сегодня, серия дней подряд 🔥, график за неделю, средняя скорость, дочитанные книги
+- 🤚 **Жесты:** свайп влево/вправо — ±10 слов, вверх/вниз — по абзацам, тап — пуск/пауза
+- 💡 **Экран не гаснет** во время чтения, пауза и сохранение при сворачивании
+- ⚡ **Кэш разобранных книг** — большая книга открывается мгновенно со второго раза
+- 🌐 **Работает и в браузере** (`npm run web`, книги хранятся в IndexedDB)
 
 ### Запуск проекта
 
@@ -82,13 +88,24 @@ npx expo start
 
 #### Сборка APK для Android
 
+**В облаке (EAS):**
+
 ```bash
 npm install -g eas-cli
 eas login
+eas init            # один раз — привязать проект к аккаунту expo.dev
 eas build --platform android --profile preview
 ```
 
 Через ~15 минут на email придёт ссылка на готовый `.apk`. Установите на телефон, разрешив установку из неизвестных источников.
+
+**Локально** (нужны Android SDK и JDK 17+):
+
+```bash
+npx expo prebuild --platform android
+cd android && ./gradlew assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
 
 #### Сборка для iOS
 
@@ -103,32 +120,31 @@ eas build --platform ios --profile preview
 ```
 rsvp-reader/
 ├── App.js                       # Точка входа: навигация + тема
-├── app.json                     # Конфиг Expo (имя, иконка, package)
+├── app.json                     # Конфиг Expo (имя, иконка, package, «Открыть с помощью»)
 ├── eas.json                     # Конфиг EAS Build
 ├── assets/                      # Иконки приложения и splash
 ├── docs/                        # Скриншоты для README
 └── src/
     ├── screens/
-    │   ├── LibraryScreen.js     # Список книг + импорт
-    │   ├── ReaderScreen.js      # RSVP-читалка
-    │   └── SettingsScreen.js    # Тема, WPM, шрифт, статистика
+    │   ├── LibraryScreen.js     # Библиотека, импорт, вставка текста, «Открыть с помощью»
+    │   ├── ReaderScreen.js      # RSVP-читалка, контекст, оглавление
+    │   └── SettingsScreen.js    # Тема, скорость, шрифт, статистика
     ├── parsers/
-    │   ├── index.js             # Диспетчер по расширению
-    │   ├── txt.js               # Парсер TXT
-    │   ├── epub.js              # Парсер EPUB (JSZip + HTML)
-    │   ├── fb2.js               # Парсер FB2 (XML)
-    │   ├── pdf.js               # Заглушка для PDF
-    │   └── utils.js             # textToWords, readTextFile
+    │   ├── index.js             # Определение формата (по имени и по содержимому)
+    │   ├── builder.js           # Общий сборщик: слова, абзацы, главы
+    │   ├── bytes.js             # base64, UTF-8/16, cp1251, KOI8-R без Buffer/TextDecoder
+    │   ├── markup.js            # Потоковый разбор HTML/XML без DOM
+    │   ├── txt.js · epub.js · fb2.js
+    │   └── pdf.js               # PDF → текст на чистом JS (Flate, ToUnicode, закладки)
     ├── storage/
-    │   ├── library.js           # Книги + прогресс чтения
-    │   ├── settings.js          # Настройки приложения
-    │   └── stats.js             # Статистика чтения
-    ├── theme/
-    │   └── ThemeContext.js      # Светлая / тёмная тема
-    └── utils/
-        ├── rsvp.js              # Опорная буква + тайминг слов
-        ├── haptics.js           # Тактильный отклик
-        └── useSwipe.js          # Хук для жестов
+    │   ├── library.js           # Книги, кэш разбора, прогресс
+    │   ├── fileStore.js         # Файлы книг (expo-file-system)
+    │   ├── fileStore.web.js     # То же для браузера (IndexedDB)
+    │   ├── settings.js          # Настройки
+    │   └── stats.js             # Статистика по дням, серия, график
+    ├── content/welcome.js       # Встроенная книга-инструкция
+    ├── theme/ThemeContext.js    # Светлая / сепия / тёмная тема, шрифты
+    └── utils/                   # Тайминг RSVP, жесты, тактильный отклик, диалоги
 ```
 
 ### Стек
@@ -136,20 +152,21 @@ rsvp-reader/
 - **Expo SDK 54** + **React Native 0.81**
 - **@react-navigation/native-stack** — навигация
 - **expo-document-picker** + **expo-file-system** — импорт и хранение книг
-- **jszip** — распаковка EPUB
-- **fast-xml-parser** — разбор FB2 и OPF
+- **jszip** — распаковка EPUB и FB2.ZIP
+- **pako** — распаковка потоков PDF
 - **expo-haptics** + **expo-keep-awake** — UX-плюшки
 
 ### Про PDF
 
-PDF — это формат вёрстки, не текста. Извлечение требует pdfjs-dist, у которого сложности с React Native (нет DOMParser, нет Buffer). Решение в планах через WebView-мост.
+PDF разбирается собственным парсером на чистом JS: потоки объектов, сжатие Flate/LZW/ASCII85, шрифты с таблицами ToUnicode, кириллица из LaTeX (`afii`-глифы), раскладка строк по координатам, склейка переносов, отсечение номеров страниц и колонтитулов, главы из закладок.
 
-**Обходной путь сейчас:** конвертируйте PDF в EPUB через [Calibre](https://calibre-ebook.com/) (бесплатно, 30 секунд). EPUB читается прекрасно.
+Не открываются только **сканы без текстового слоя** и **зашифрованные PDF** — приложение честно об этом скажет. Для них лучше найти EPUB/FB2 или конвертировать через [Calibre](https://calibre-ebook.com/).
 
 ### Где хранятся данные
 
 - **Книги:** `FileSystem.documentDirectory + 'books/'` — sandbox приложения
-- **Прогресс и настройки:** `AsyncStorage` (ключи `@rsvp:*`)
+- **Кэш разобранного текста:** рядом с книгой, `<id>.cache.json`
+- **Прогресс, настройки, статистика:** `AsyncStorage` (ключи `@rsvp:*`)
 - **Облако:** не используется. Всё на устройстве.
 
 ### Лицензия
@@ -183,18 +200,19 @@ Inspired by [rsvpnano](https://github.com/ionutdecebal/rsvpnano) — a miniature
 
 ### Features
 
-- 📖 **Formats:** TXT, EPUB, FB2 (PDF coming later)
-- ⚡ **RSVP reading** with focus letter highlighting and anchor lines
-- 🎯 **Smart timing:** longer pauses on long words and at sentence/paragraph ends
-- 🎚️ **Speed: 100–800 WPM** + 4 presets (Slow / Comfort / Fast / Sprint)
-- 📊 **Per-book progress** with autosave and time-to-finish estimate
-- 📚 **Library** with rename and delete
-- 🌓 **Themes:** light / dark / system
-- 🤚 **Gestures:** swipe left/right — ±10 words, up/down — paragraphs, tap — play/pause
-- 🔢 **3-2-1 countdown** before start so your eye can find the focus point
-- 💡 **Screen stays awake** while reading, auto-pauses on backgrounding
-- 📈 **Stats:** words read, reading time, average speed
-- 📳 **Haptic feedback** on key actions
+- 📖 **Formats:** TXT, EPUB, FB2, FB2.ZIP, PDF (with a text layer) — all parsed in pure JS
+- 🔤 **Encodings:** UTF-8, UTF-16, windows-1251, KOI8-R
+- 📋 **Paste text** from the clipboard; 📲 **"Open with…"** from Telegram or any file manager
+- ⚡ **RSVP reading** with the focus letter pinned to one spot, anchor ticks, auto-shrinking long words
+- 🎯 **Smart timing** for long words, numbers, punctuation and paragraph ends; 🚀 smooth ramp-up after pause
+- 👀 **Context on pause** — the surrounding paragraph, tap any word to jump there
+- 🗂 **Table of contents & scrubber** — chapters from EPUB/FB2, PDF bookmarks and "Chapter N" lines
+- 🎚️ **100–1000 WPM**, presets, ±25 buttons in the reader
+- 📊 **Per-book progress**, time-to-finish, "finished" mark; library search
+- 🌓 **Themes:** light / sepia / dark / system; three typefaces
+- 📈 **Stats:** words today, day streak 🔥, weekly chart, average speed, books finished
+- 🤚 **Gestures:** swipe left/right ±10 words, up/down by paragraph, tap to play/pause
+- ⚡ **Parsed-book cache**; 🌐 **works in the browser** too (IndexedDB storage)
 
 ### Getting started
 
@@ -244,15 +262,13 @@ See the Russian section above — the file layout is the same.
 - **Expo SDK 54** + **React Native 0.81**
 - **@react-navigation/native-stack** — navigation
 - **expo-document-picker** + **expo-file-system** — file import and storage
-- **jszip** — EPUB unpacking
-- **fast-xml-parser** — FB2 and EPUB OPF parsing
+- **jszip** — EPUB and FB2.ZIP unpacking
+- **pako** — PDF stream decompression
 - **expo-haptics** + **expo-keep-awake** — UX polish
 
 ### About PDF
 
-PDF is a layout format, not a text format. Extraction requires pdfjs-dist, which has issues on React Native (no DOMParser, no Buffer). A WebView-bridge solution is planned.
-
-**Workaround for now:** convert PDFs to EPUB via [Calibre](https://calibre-ebook.com/) (free, 30 seconds). EPUB reads perfectly.
+PDFs are parsed by a built-in pure-JS extractor (object streams, Flate/LZW/ASCII85, ToUnicode CMaps, LaTeX Cyrillic glyph names, line layout, de-hyphenation, header/footer removal, bookmarks as chapters). Scanned PDFs without a text layer and encrypted PDFs are not supported — the app tells you so.
 
 ### Where data is stored
 

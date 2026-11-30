@@ -1,114 +1,256 @@
-import * as FileSystem from 'expo-file-system/legacy';
 import JSZip from 'jszip';
-import { XMLParser } from 'fast-xml-parser';
-import { textToWords } from './utils';
+import { BookBuilder } from './builder';
+import { walkMarkup, getAttr, plainText, decodeEntities } from './markup';
 
-const xml = new XMLParser({
-  ignoreAttributes: false,
-  attributeNamePrefix: '@_',
-  isArray: (name) => ['item', 'itemref', 'rootfile'].includes(name),
-});
+const BLOCK = new Set([
+  'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol', 'tr', 'blockquote', 'section',
+  'article', 'aside', 'header', 'footer', 'figure', 'figcaption', 'pre', 'dd', 'dt', 'dl', 'table',
+  'body', 'hr', 'br', 'td', 'th', 'nav',
+]);
+const SKIP = new Set(['head', 'script', 'style', 'svg', 'math', 'title']);
+const HEADING = new Set(['h1', 'h2', 'h3']);
 
-function stripHtml(html) {
-  // Убираем <script>, <style> и <head> целиком
-  let s = html
-    .replace(/<head[\s\S]*?<\/head>/gi, '')
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<style[\s\S]*?<\/style>/gi, '');
-  // Блочные теги → двойной перенос (абзац)
-  s = s.replace(/<\/(p|div|h[1-6]|li|section|article|blockquote|br\s*\/?)>/gi, '\n\n');
-  s = s.replace(/<br\s*\/?>/gi, '\n\n');
-  // Все остальные теги удаляем
-  s = s.replace(/<[^>]+>/g, '');
-  // Декодируем базовые сущности
-  s = s
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&mdash;/g, '—')
-    .replace(/&ndash;/g, '–')
-    .replace(/&laquo;/g, '«')
-    .replace(/&raquo;/g, '»')
-    .replace(/&hellip;/g, '…')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)));
-  return s;
+function dirOf(path) {
+  return path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
 }
 
-export async function parseEpub(path) {
-  const base64 = await FileSystem.readAsStringAsync(path, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
-  const zip = await JSZip.loadAsync(base64, { base64: true });
-
-  // 1. META-INF/container.xml → путь к .opf
-  const containerFile = zip.file('META-INF/container.xml');
-  if (!containerFile) throw new Error('EPUB: нет META-INF/container.xml');
-  const containerXml = await containerFile.async('string');
-  const containerDoc = xml.parse(containerXml);
-  const rootfiles = containerDoc?.container?.rootfiles?.rootfile || [];
-  const opfPath = rootfiles[0]?.['@_full-path'];
-  if (!opfPath) throw new Error('EPUB: не найден путь к OPF');
-
-  // 2. Читаем OPF
-  const opfFile = zip.file(opfPath);
-  if (!opfFile) throw new Error(`EPUB: нет ${opfPath}`);
-  const opfXml = await opfFile.async('string');
-  const opfDoc = xml.parse(opfXml);
-
-  const pkg = opfDoc.package || opfDoc['opf:package'];
-  if (!pkg) throw new Error('EPUB: нет тега package');
-
-  // Метаданные
-  const metadata = pkg.metadata || {};
-  const title =
-    (typeof metadata['dc:title'] === 'object'
-      ? metadata['dc:title']['#text']
-      : metadata['dc:title']) || null;
-  const authorField = metadata['dc:creator'];
-  const author =
-    (typeof authorField === 'object' ? authorField['#text'] : authorField) || null;
-
-  // manifest: id → href
-  const manifestItems = pkg.manifest?.item || [];
-  const idToHref = {};
-  for (const it of manifestItems) {
-    idToHref[it['@_id']] = it['@_href'];
+/** «OEBPS/text/../images/a.xhtml» → «OEBPS/images/a.xhtml» */
+function normalizePath(path) {
+  const out = [];
+  for (const part of path.split('/')) {
+    if (part === '..') out.pop();
+    else if (part && part !== '.') out.push(part);
   }
+  return out.join('/');
+}
 
-  // spine: порядок чтения
-  const spine = pkg.spine?.itemref || [];
+function resolveHref(base, href) {
+  let clean = (href || '').split('#')[0];
+  try {
+    clean = decodeURIComponent(clean);
+  } catch {}
+  return normalizePath(dirOf(base) + clean);
+}
 
-  // Базовый путь для относительных ссылок
-  const opfDir = opfPath.includes('/')
-    ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1)
-    : '';
+function findFile(zip, path) {
+  return (
+    zip.file(path) ||
+    zip.file(Object.keys(zip.files).find((k) => k.toLowerCase() === path.toLowerCase()) || '\u0000')
+  );
+}
 
-  // 3. Собираем текст в нужном порядке
-  let fullText = '';
-  for (const item of spine) {
-    const idref = item['@_idref'];
-    const href = idToHref[idref];
-    if (!href) continue;
-    const fullPath = opfDir + href;
-    const entry = zip.file(fullPath);
-    if (!entry) continue;
-    try {
-      const html = await entry.async('string');
-      fullText += stripHtml(html) + '\n\n';
-    } catch (e) {
-      console.warn('EPUB: не удалось прочитать', fullPath, e);
+/** Метки оглавления: файл → название (из nav.xhtml в EPUB3 или toc.ncx в EPUB2). */
+async function readToc(zip, opf, opfPath, manifest) {
+  const map = new Map();
+  const add = (file, label, level) => {
+    if (!file || !label || map.has(file)) return;
+    map.set(file, { label, level });
+  };
+
+  // EPUB 3: <item properties="nav">
+  const navItem = manifest.find((it) => /\bnav\b/.test(it.properties || ''));
+  if (navItem) {
+    const navPath = resolveHref(opfPath, navItem.href);
+    const f = findFile(zip, navPath);
+    if (f) {
+      const html = await f.async('string');
+      const tocNav = html.match(/<nav[^>]*epub:type\s*=\s*["']toc["'][\s\S]*?<\/nav>/i)?.[0] || html;
+      let depth = 0;
+      let href = null;
+      let text = '';
+      walkMarkup(tocNav, {
+        onOpen: (n, attrs) => {
+          if (n === 'ol') depth++;
+          if (n === 'a') {
+            href = getAttr(attrs, 'href');
+            text = '';
+          }
+        },
+        onClose: (n) => {
+          if (n === 'ol') depth--;
+          if (n === 'a' && href) {
+            add(resolveHref(navPath, href), text.replace(/\s+/g, ' ').trim(), Math.max(1, depth));
+            href = null;
+          }
+        },
+        onText: (t) => {
+          if (href) text += t;
+        },
+      });
     }
   }
 
-  const { words, paragraphBreaks } = textToWords(fullText);
+  // EPUB 2: toc.ncx
+  if (!map.size) {
+    const tocId = opf.match(/<spine[^>]*\btoc\s*=\s*["']([^"']+)["']/i)?.[1];
+    const ncxItem =
+      manifest.find((it) => it.id === tocId) ||
+      manifest.find((it) => /ncx/.test(it.mediaType || '') || /\.ncx$/i.test(it.href));
+    if (ncxItem) {
+      const ncxPath = resolveHref(opfPath, ncxItem.href);
+      const f = findFile(zip, ncxPath);
+      if (f) {
+        const ncx = await f.async('string');
+        let depth = 0;
+        const stack = [];
+        walkMarkup(ncx, {
+          onOpen: (n, attrs) => {
+            if (n === 'navpoint') {
+              depth++;
+              stack.push({ label: '', src: null, depth });
+            }
+            if (n === 'content' && stack.length) stack[stack.length - 1].src = getAttr(attrs, 'src');
+            if (n === 'text' && stack.length) stack[stack.length - 1].inText = true;
+          },
+          onClose: (n) => {
+            if (n === 'text' && stack.length) stack[stack.length - 1].inText = false;
+            if (n === 'navpoint') {
+              const np = stack.pop();
+              depth--;
+              if (np?.src) add(resolveHref(ncxPath, np.src), np.label.replace(/\s+/g, ' ').trim(), np.depth);
+            }
+          },
+          onText: (t) => {
+            const top = stack[stack.length - 1];
+            if (top?.inText) top.label += t;
+          },
+        });
+      }
+    }
+  }
+  return map;
+}
+
+function parseManifest(opf) {
+  const items = [];
+  const re = /<(?:\w+:)?item\b([^>]*)\/?>/gi;
+  let m;
+  while ((m = re.exec(opf))) {
+    const a = m[1];
+    items.push({
+      id: getAttr(a, 'id'),
+      href: getAttr(a, 'href'),
+      mediaType: getAttr(a, 'media-type'),
+      properties: getAttr(a, 'properties'),
+    });
+  }
+  return items;
+}
+
+function parseSpine(opf) {
+  const out = [];
+  const spine = opf.match(/<(?:\w+:)?spine\b[\s\S]*?<\/(?:\w+:)?spine>/i)?.[0] || '';
+  const re = /<(?:\w+:)?itemref\b([^>]*)\/?>/gi;
+  let m;
+  while ((m = re.exec(spine))) {
+    const linear = getAttr(m[1], 'linear');
+    out.push({ idref: getAttr(m[1], 'idref'), linear: linear !== 'no' });
+  }
+  return out;
+}
+
+function metaField(opf, name) {
+  const m = opf.match(new RegExp(`<dc:${name}\\b[^>]*>([\\s\\S]*?)</dc:${name}>`, 'i'));
+  return m ? decodeEntities(plainText(m[1])) || null : null;
+}
+
+export async function parseEpubBytes(bytes) {
+  const zip = await JSZip.loadAsync(bytes);
+
+  const container = findFile(zip, 'META-INF/container.xml');
+  if (!container) throw new Error('EPUB повреждён: нет META-INF/container.xml');
+  const containerXml = await container.async('string');
+  const opfPath = normalizePath(containerXml.match(/full-path\s*=\s*["']([^"']+)["']/i)?.[1] || '');
+  const opfFile = opfPath && findFile(zip, opfPath);
+  if (!opfFile) throw new Error('EPUB повреждён: не найден файл описания (OPF)');
+  const opf = await opfFile.async('string');
+
+  const manifest = parseManifest(opf);
+  const byId = new Map(manifest.map((it) => [it.id, it]));
+  const spine = parseSpine(opf);
+  const toc = await readToc(zip, opf, opfPath, manifest);
+  const useToc = toc.size >= 2;
+
+  const b = new BookBuilder();
+  for (const ref of spine) {
+    const item = byId.get(ref.idref);
+    if (!item?.href) continue;
+    if (item.mediaType && !/html|xml/i.test(item.mediaType)) continue;
+    const path = resolveHref(opfPath, item.href);
+    const entry = findFile(zip, path);
+    if (!entry) continue;
+    let html;
+    try {
+      html = await entry.async('string');
+    } catch {
+      continue;
+    }
+
+    const tocEntry = toc.get(path);
+    if (useToc && tocEntry) b.chapter(tocEntry.label, tocEntry.level);
+
+    let skipDepth = 0;
+    let heading = null;
+    walkMarkup(html, {
+      onOpen: (n, attrs, self) => {
+        if (SKIP.has(n)) {
+          skipDepth++; // для <x/> onClose тоже вызовется и уменьшит счётчик
+          return;
+        }
+        if (skipDepth) return;
+        if (BLOCK.has(n)) b.breakParagraph();
+        // Сноски-цифры вида <sup><a>1</a></sup> не читаем
+        if (n === 'sup') {
+          skipDepth++;
+          return;
+        }
+        if (!useToc && HEADING.has(n) && !self) {
+          heading = { tag: n, text: '', at: b.position() };
+        }
+      },
+      onClose: (n) => {
+        if (SKIP.has(n) || n === 'sup') {
+          if (skipDepth) skipDepth--;
+          return;
+        }
+        if (skipDepth) return;
+        if (heading && n === heading.tag) {
+          const title = heading.text.replace(/\s+/g, ' ').trim();
+          if (title) {
+            b.breakParagraph();
+            const level = n === 'h1' ? 1 : n === 'h2' ? 2 : 3;
+            b.chapters.push({ title: title.slice(0, 120), index: heading.at, level });
+          }
+          heading = null;
+        }
+        if (BLOCK.has(n)) b.breakParagraph();
+      },
+      onText: (t) => {
+        if (skipDepth) return;
+        if (heading) heading.text += t;
+        b.text(t);
+      },
+    });
+    b.breakParagraph();
+  }
+
+  const result = b.finish();
+  // Заголовки по h1–h3 могут повторяться — убираем дубли на одной позиции
+  const seen = new Set();
+  result.chapters = result.chapters
+    .sort((x, y) => x.index - y.index)
+    .filter((c) => {
+      const key = `${c.index}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+  if (!result.words.length) throw new Error('В EPUB не найден текст');
 
   return {
-    title: title?.toString().trim() || null,
-    author: author?.toString().trim() || null,
-    words,
-    paragraphBreaks,
+    title: metaField(opf, 'title'),
+    author: metaField(opf, 'creator'),
+    ...result,
   };
 }

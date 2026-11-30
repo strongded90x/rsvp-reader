@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo, useLayoutEffect } from 'react';
 import {
   View,
   Text,
@@ -6,11 +6,14 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   AppState,
+  ScrollView,
+  Modal,
+  FlatList,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
 
-// Keep-awake с graceful fallback (если пакет не поставлен)
+// Keep-awake с мягким откатом (в вебе может не быть)
 let activateKeepAwakeAsync = null;
 let deactivateKeepAwake = null;
 try {
@@ -21,44 +24,83 @@ try {
 } catch {}
 
 import { useThemeMode } from '../theme/ThemeContext';
-import { parseBook } from '../parsers';
-import { getProgress, setProgress } from '../storage/library';
-import { addStats, setLastBookId, estimateRemainingMs, formatDuration } from '../storage/stats';
-import { getFocusIndex, wordDuration } from '../utils/rsvp';
+import { loadBookContent, getProgress, setProgress, updateBook } from '../storage/library';
+import {
+  addStats,
+  setLastBookId,
+  estimateRemainingMs,
+  formatDuration,
+  formatNumber,
+} from '../storage/stats';
+import { getFocusIndex, wordDuration, lastLE } from '../utils/rsvp';
 import { useSwipe } from '../utils/useSwipe';
 import { hapticTap, hapticBump, hapticSuccess } from '../utils/haptics';
 
 const KEEP_AWAKE_TAG = 'rsvp-reader-reading';
+const RAMP_WORDS = 6; // сколько слов разгоняемся после старта
+const PIVOT = 0.4; // где по ширине стоит опорная буква (доля от ширины)
+const CHAR_W = 0.6; // средняя ширина символа в долях кегля — для подгонки длинных слов
 
 export default function ReaderScreen({ route, navigation }) {
   const { book } = route.params;
-  const { colors, wpm, setWpm, fontSize, showFocusLetter } = useThemeMode();
+  const { colors, settings, setWpm, fontFamily } = useThemeMode();
+  const { wpm, fontSize, showFocusLetter, countdown: useCountdown, rampUp, showContext } = settings;
   const insets = useSafeAreaInsets();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-
-  // Данные книги
-  const wordsRef = useRef([]);
-  const paragraphBreaksRef = useRef(new Set());
-  const [total, setTotal] = useState(0);
-
-  // Текущий индекс
+  const [content, setContent] = useState(null); // { words, breaks:Set, breaksArr, chapters }
   const [idx, setIdx] = useState(0);
-  const idxRef = useRef(0);
+  const [mode, setMode] = useState('idle'); // 'idle' | 'countdown' | 'playing'
+  const [count, setCount] = useState(0);
+  const [finished, setFinished] = useState(false);
+  const [tocOpen, setTocOpen] = useState(false);
+  const [stageWidth, setStageWidth] = useState(0);
 
-  const [playing, setPlaying] = useState(false);
-  const [countdown, setCountdown] = useState(0); // 3, 2, 1, 0 = запуск
+  const contentRef = useRef(null);
+  const idxRef = useRef(0);
+  const modeRef = useRef('idle');
   const timerRef = useRef(null);
   const countdownRef = useRef(null);
+  const wpmRef = useRef(wpm);
+  const rampRef = useRef(RAMP_WORDS);
+  const rampUpRef = useRef(rampUp);
+  const wasFinishedRef = useRef(false);
 
-  // Для статистики
-  const sessionStartRef = useRef(null);
-  const sessionWordsRef = useRef(0);
+  // Статистика: считаем только время, когда слова реально шли
+  const activeSinceRef = useRef(0);
+  const pendingMsRef = useRef(0);
+  const pendingWordsRef = useRef(0);
+  const sessionCountedRef = useRef(false);
+  const lastSavedIdxRef = useRef(-1);
 
-  // --- Запомним последнюю открытую книгу для «Продолжить чтение» ---
+  wpmRef.current = wpm;
+  rampUpRef.current = rampUp;
+
+  // --- Кнопка оглавления в шапке ---
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <TouchableOpacity
+          onPress={() => {
+            hapticTap();
+            pause();
+            setTocOpen(true);
+          }}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={{ paddingHorizontal: 6 }}
+          accessibilityLabel="Оглавление и навигация"
+        >
+          <Text style={{ color: colors.text, fontSize: 22 }}>☰</Text>
+        </TouchableOpacity>
+      ),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigation, colors]);
+
   useEffect(() => {
     setLastBookId(book.id);
+    updateBook(book.id, { lastOpenedAt: Date.now() });
   }, [book.id]);
 
   // --- Загрузка книги ---
@@ -67,239 +109,297 @@ export default function ReaderScreen({ route, navigation }) {
     (async () => {
       try {
         setLoading(true);
-        const parsed = await parseBook(book.localPath, book.format);
+        const parsed = await loadBookContent(book);
         if (cancelled) return;
-        wordsRef.current = parsed.words;
-        paragraphBreaksRef.current = parsed.paragraphBreaks;
-        setTotal(parsed.words.length);
+        const words = parsed.words;
+        if (!words.length) throw new Error('В книге не найден текст');
+        const breaksArr = (parsed.paragraphBreaks || []).slice().sort((a, b) => a - b);
+        const data = {
+          words,
+          breaks: new Set(breaksArr),
+          breaksArr,
+          chapters: parsed.chapters || [],
+        };
+        contentRef.current = data;
 
         const progress = await getProgress(book.id);
-        const startIdx = Math.min(progress.wordIndex || 0, parsed.words.length - 1);
-        setIdx(startIdx);
-        idxRef.current = startIdx;
+        let start = progress.wordIndex || 0;
+        // Книгу разобрали заново и слов стало другое число — переносим позицию пропорционально
+        const oldTotal = progress.total || book.wordCount;
+        if (start > 0 && oldTotal && oldTotal !== words.length) {
+          start = Math.round((start / oldTotal) * words.length);
+        }
+        start = Math.max(0, Math.min(start, words.length - 1));
+        wasFinishedRef.current = !!progress.finished;
+        if (book.wordCount !== words.length || book.chapterCount !== data.chapters.length) {
+          updateBook(book.id, { wordCount: words.length, chapterCount: data.chapters.length });
+        }
+
+        idxRef.current = start;
+        setIdx(start);
+        setContent(data);
       } catch (e) {
-        if (!cancelled) setError(e.message || String(e));
+        if (!cancelled) setError(e?.message || String(e));
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => {
       cancelled = true;
-      if (timerRef.current) clearTimeout(timerRef.current);
-      if (countdownRef.current) clearTimeout(countdownRef.current);
     };
-  }, [book.id, book.localPath, book.format]);
+  }, [book]);
 
-  // --- Сохранение прогресса раз в 3 секунды ---
-  useEffect(() => {
-    const id = setInterval(() => {
-      setProgress(book.id, idxRef.current);
-    }, 3000);
-    return () => {
-      clearInterval(id);
-      setProgress(book.id, idxRef.current);
-      // Запишем статистику сессии
-      if (sessionStartRef.current) {
-        const ms = Date.now() - sessionStartRef.current;
-        addStats({
-          totalWordsRead: sessionWordsRef.current,
-          totalReadingTimeMs: ms,
-          sessions: 1,
-        });
-      }
-    };
-  }, [book.id]);
+  // --- Сохранение прогресса и статистики ---
+  const saveProgress = useCallback(
+    (extra) => {
+      const data = contentRef.current;
+      if (!data) return;
+      if (!extra && lastSavedIdxRef.current === idxRef.current) return;
+      lastSavedIdxRef.current = idxRef.current;
+      setProgress(book.id, idxRef.current, { total: data.words.length, ...(extra || {}) });
+    },
+    [book.id]
+  );
 
-  // --- Keep awake во время проигрывания ---
-  useEffect(() => {
-    if (playing && activateKeepAwakeAsync) {
-      activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
-    } else if (deactivateKeepAwake) {
-      try { deactivateKeepAwake(KEEP_AWAKE_TAG); } catch {}
+  const flushActive = () => {
+    if (activeSinceRef.current) {
+      pendingMsRef.current += Date.now() - activeSinceRef.current;
+      activeSinceRef.current = modeRef.current === 'playing' ? Date.now() : 0;
     }
-    return () => {
-      if (deactivateKeepAwake) {
-        try { deactivateKeepAwake(KEEP_AWAKE_TAG); } catch {}
-      }
-    };
-  }, [playing]);
+  };
 
-  // --- Пауза при сворачивании приложения ---
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') {
-        setPlaying(false);
-        if (countdownRef.current) clearTimeout(countdownRef.current);
-        setCountdown(0);
-      }
-    });
-    return () => sub.remove();
+  const flushStats = useCallback((extra = {}) => {
+    flushActive();
+    const words = pendingWordsRef.current;
+    const ms = pendingMsRef.current;
+    if (!words && !ms && !extra.booksFinished) return;
+    const sessions = !sessionCountedRef.current && words > 0 ? 1 : 0;
+    if (sessions) sessionCountedRef.current = true;
+    pendingWordsRef.current = 0;
+    pendingMsRef.current = 0;
+    addStats({ words, ms, sessions, ...extra });
   }, []);
 
-  // --- Цикл воспроизведения ---
-  const scheduleNext = useCallback(() => {
-    const words = wordsRef.current;
-    const breaks = paragraphBreaksRef.current;
-    const current = idxRef.current;
+  useEffect(() => {
+    const id = setInterval(() => saveProgress(), 3000);
+    return () => {
+      clearInterval(id);
+      saveProgress();
+      flushStats();
+    };
+  }, [saveProgress, flushStats]);
 
-    if (current >= words.length - 1) {
-      setPlaying(false);
-      hapticSuccess();
+  // --- Движок воспроизведения ---
+  const clearTimers = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    if (countdownRef.current) clearTimeout(countdownRef.current);
+    timerRef.current = null;
+    countdownRef.current = null;
+  };
+
+  const setModeBoth = (m) => {
+    modeRef.current = m;
+    setMode(m);
+  };
+
+  const pause = useCallback(() => {
+    const wasPlaying = modeRef.current === 'playing';
+    clearTimers();
+    if (wasPlaying) flushActive();
+    activeSinceRef.current = 0;
+    setModeBoth('idle');
+    setCount(0);
+    if (wasPlaying) saveProgress();
+  }, [saveProgress]);
+
+  const finish = useCallback(() => {
+    pause();
+    setFinished(true);
+    hapticSuccess();
+    const firstTime = !wasFinishedRef.current;
+    wasFinishedRef.current = true;
+    saveProgress({ finished: true });
+    flushStats(firstTime ? { booksFinished: 1 } : {});
+  }, [pause, saveProgress, flushStats]);
+
+  const step = useCallback(() => {
+    const data = contentRef.current;
+    if (!data || modeRef.current !== 'playing') return;
+    const i = idxRef.current;
+    let ms = wordDuration({
+      word: data.words[i],
+      wpm: wpmRef.current,
+      nextIsParagraphStart: data.breaks.has(i + 1),
+    });
+    if (rampRef.current < RAMP_WORDS) {
+      ms *= 1 + (RAMP_WORDS - rampRef.current) * 0.12;
+      rampRef.current++;
+    }
+    timerRef.current = setTimeout(() => {
+      if (modeRef.current !== 'playing') return;
+      pendingWordsRef.current++;
+      if (i >= data.words.length - 1) {
+        finish();
+        return;
+      }
+      idxRef.current = i + 1;
+      setIdx(i + 1);
+      step();
+    }, ms);
+  }, [finish]);
+
+  const beginPlayback = useCallback(() => {
+    setModeBoth('playing');
+    setCount(0);
+    activeSinceRef.current = Date.now();
+    rampRef.current = rampUpRef.current ? 0 : RAMP_WORDS;
+    step();
+  }, [step]);
+
+  const start = useCallback(() => {
+    const data = contentRef.current;
+    if (!data) return;
+    if (finished || idxRef.current >= data.words.length - 1) {
+      // Дочитали — начинаем заново
+      idxRef.current = 0;
+      setIdx(0);
+      setFinished(false);
+    }
+    clearTimers();
+    if (!useCountdown) {
+      hapticBump();
+      beginPlayback();
       return;
     }
-
-    const word = words[current];
-    const nextIsParagraphStart = breaks.has(current + 1);
-    const ms = wordDuration({ word, wpm, nextIsParagraphStart });
-
-    timerRef.current = setTimeout(() => {
-      const next = idxRef.current + 1;
-      idxRef.current = next;
-      sessionWordsRef.current += 1;
-      setIdx(next);
-      scheduleNext();
-    }, ms);
-  }, [wpm]);
-
-  useEffect(() => {
-    if (playing && countdown === 0) {
-      if (!sessionStartRef.current) sessionStartRef.current = Date.now();
-      scheduleNext();
-    } else if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    };
-  }, [playing, countdown, scheduleNext]);
-
-  // При смене WPM на ходу — пересоздать таймер
-  useEffect(() => {
-    if (playing && countdown === 0) {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      scheduleNext();
-    }
-  }, [wpm, playing, countdown, scheduleNext]);
-
-  // --- Обратный отсчёт 3-2-1 перед стартом ---
-  const startWithCountdown = useCallback(() => {
     hapticBump();
-    setCountdown(3);
+    setModeBoth('countdown');
     let n = 3;
+    setCount(n);
     const tick = () => {
       n -= 1;
       if (n > 0) {
         hapticTap();
-        setCountdown(n);
-        countdownRef.current = setTimeout(tick, 600);
+        setCount(n);
+        countdownRef.current = setTimeout(tick, 550);
       } else {
-        setCountdown(0);
         hapticBump();
+        beginPlayback();
       }
     };
-    countdownRef.current = setTimeout(tick, 600);
-  }, []);
+    countdownRef.current = setTimeout(tick, 550);
+  }, [beginPlayback, finished, useCountdown]);
 
-  // --- Управление ---
   const togglePlay = useCallback(() => {
-    if (countdown > 0) {
-      // Отменить отсчёт
-      if (countdownRef.current) clearTimeout(countdownRef.current);
-      setCountdown(0);
-      setPlaying(false);
+    if (modeRef.current === 'idle') start();
+    else {
       hapticTap();
-      return;
+      pause();
     }
-    if (!playing) {
-      setPlaying(true);
-      startWithCountdown();
-    } else {
-      setPlaying(false);
+  }, [start, pause]);
+
+  useEffect(() => () => clearTimers(), []);
+
+  // --- Keep awake во время чтения ---
+  const awakeRef = useRef(false);
+  const setAwake = (on) => {
+    if (on === awakeRef.current) return;
+    awakeRef.current = on;
+    try {
+      const r = on ? activateKeepAwakeAsync?.(KEEP_AWAKE_TAG) : deactivateKeepAwake?.(KEEP_AWAKE_TAG);
+      r?.catch?.(() => {});
+    } catch {}
+  };
+  useEffect(() => {
+    setAwake(mode !== 'idle');
+  }, [mode]);
+  useEffect(() => () => setAwake(false), []);
+
+  // --- Пауза и сохранение при сворачивании ---
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') {
+        pause();
+        saveProgress();
+        flushStats();
+      }
+    });
+    return () => sub.remove();
+  }, [pause, saveProgress, flushStats]);
+
+  // --- Навигация по тексту ---
+  const jumpTo = useCallback(
+    (target, { keepPlaying = false } = {}) => {
+      const data = contentRef.current;
+      if (!data) return;
+      const wasPlaying = modeRef.current === 'playing';
+      if (!keepPlaying || !wasPlaying) pause();
+      const next = Math.max(0, Math.min(data.words.length - 1, Math.round(target)));
+      idxRef.current = next;
+      setIdx(next);
+      setFinished(false);
+      if (keepPlaying && wasPlaying) {
+        clearTimers();
+        rampRef.current = rampUpRef.current ? Math.floor(RAMP_WORDS / 2) : RAMP_WORDS;
+        step();
+      }
+    },
+    [pause, step]
+  );
+
+  const jump = useCallback(
+    (delta) => {
       hapticTap();
-    }
-  }, [playing, countdown, startWithCountdown]);
+      jumpTo(idxRef.current + delta);
+    },
+    [jumpTo]
+  );
 
-  const jump = useCallback((delta) => {
-    setPlaying(false);
-    if (countdownRef.current) clearTimeout(countdownRef.current);
-    setCountdown(0);
-    const next = Math.max(0, Math.min(total - 1, idxRef.current + delta));
-    idxRef.current = next;
-    setIdx(next);
-    hapticTap();
-  }, [total]);
+  const jumpParagraph = useCallback(
+    (direction) => {
+      const data = contentRef.current;
+      if (!data) return;
+      const arr = data.breaksArr;
+      const cur = idxRef.current;
+      const k = lastLE(arr, cur);
+      let target;
+      if (direction > 0) target = k + 1 < arr.length ? arr[k + 1] : data.words.length - 1;
+      else {
+        // Если мы в самом начале абзаца (или в первых словах) — к предыдущему абзацу
+        const pStart = k >= 0 ? arr[k] : 0;
+        target = cur - pStart <= 2 && k > 0 ? arr[k - 1] : pStart;
+      }
+      hapticBump();
+      jumpTo(target);
+    },
+    [jumpTo]
+  );
 
-  const jumpParagraph = useCallback((direction) => {
-    setPlaying(false);
-    if (countdownRef.current) clearTimeout(countdownRef.current);
-    setCountdown(0);
-    const breaks = Array.from(paragraphBreaksRef.current).sort((a, b) => a - b);
-    const current = idxRef.current;
-    let target = current;
-    if (direction > 0) {
-      target = breaks.find((b) => b > current) ?? total - 1;
-    } else {
-      const prev = breaks.filter((b) => b < current);
-      target = prev.length ? prev[prev.length - 1] : 0;
-    }
-    idxRef.current = target;
-    setIdx(target);
-    hapticBump();
-  }, [total]);
-
-  // --- Свайпы ---
   const swipeHandlers = useSwipe({
-    onSwipeLeft: () => jump(+10),   // листаем вперёд — свайп влево (как страницу)
+    onSwipeLeft: () => jump(+10),
     onSwipeRight: () => jump(-10),
     onSwipeUp: () => jumpParagraph(+1),
     onSwipeDown: () => jumpParagraph(-1),
     onTap: () => togglePlay(),
   });
 
-  // --- Рендер текущего слова ---
-  const currentWord = wordsRef.current[idx] || '';
-
-  const renderedWord = useMemo(() => {
-    if (!currentWord) return null;
-    if (!showFocusLetter) {
-      return (
-        <Text style={[styles.word, { color: colors.text, fontSize }]}>
-          {currentWord}
-        </Text>
-      );
-    }
-    const f = getFocusIndex(currentWord);
-    const before = currentWord.slice(0, f);
-    const focus = currentWord.charAt(f);
-    const after = currentWord.slice(f + 1);
-
-    return (
-      <View style={styles.wordRow}>
-        <Text style={[styles.wordPart, { color: colors.text, fontSize }]}>
-          {before}
-        </Text>
-        <Text style={[styles.wordFocus, { color: colors.accent, fontSize }]}>
-          {focus}
-        </Text>
-        <Text style={[styles.wordPart, { color: colors.text, fontSize }]}>
-          {after}
-        </Text>
-      </View>
+  // --- Производные данные ---
+  const total = content?.words.length || 0;
+  const currentWord = content?.words[idx] || '';
+  const chapterIdx = useMemo(() => {
+    if (!content?.chapters.length) return -1;
+    return lastLE(
+      content.chapters.map((c) => c.index),
+      idx
     );
-  }, [currentWord, colors, fontSize, showFocusLetter]);
+  }, [content, idx]);
+  const chapter = chapterIdx >= 0 ? content.chapters[chapterIdx] : null;
 
-  // --- Верстка ---
+  // --- Экраны загрузки и ошибки ---
   if (loading) {
     return (
       <View style={[styles.center, { backgroundColor: colors.background }]}>
         <ActivityIndicator color={colors.accent} size="large" />
-        <Text style={{ color: colors.textMuted, marginTop: 12 }}>
-          Загружаем книгу…
-        </Text>
+        <Text style={{ color: colors.textMuted, marginTop: 12 }}>Открываем книгу…</Text>
       </View>
     );
   }
@@ -321,61 +421,64 @@ export default function ReaderScreen({ route, navigation }) {
 
   const percent = total > 0 ? Math.min(100, ((idx + 1) / total) * 100) : 0;
   const remaining = estimateRemainingMs(Math.max(0, total - idx - 1), wpm);
+  const paused = mode === 'idle';
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Прогресс-бар сверху */}
+      {/* Прогресс-бар */}
       <View style={[styles.progressTop, { backgroundColor: colors.border }]}>
-        <View
-          style={[
-            styles.progressTopFg,
-            { width: `${percent}%`, backgroundColor: colors.accent },
-          ]}
-        />
+        <View style={[styles.progressTopFg, { width: `${percent}%`, backgroundColor: colors.accent }]} />
       </View>
 
-      {/* Верхняя плашка */}
       <View style={styles.topBar}>
-        <Text style={[styles.topText, { color: colors.textMuted }]}>
-          {idx + 1} / {total}   ·   {percent.toFixed(0)}%
+        <Text style={[styles.topText, { color: colors.textMuted }]} numberOfLines={1}>
+          {percent.toFixed(percent < 10 ? 1 : 0)}%{chapter ? `  ·  ${chapter.title}` : ''}
         </Text>
-        <Text style={[styles.topText, { color: colors.textMuted }]}>
-          осталось ≈ {formatDuration(remaining)}
-        </Text>
+        <Text style={[styles.topText, { color: colors.textMuted }]}>≈ {formatDuration(remaining)}</Text>
       </View>
 
-      {/* Основная зона — свайпы и тап здесь */}
-      <View style={styles.stage} {...swipeHandlers}>
-        {/* Якорные линии */}
-        {showFocusLetter && (
-          <>
-            <View
-              style={[styles.anchorLine, { top: '38%', backgroundColor: colors.border }]}
-            />
-            <View
-              style={[styles.anchorLine, { bottom: '38%', backgroundColor: colors.border }]}
-            />
-          </>
-        )}
-
-        {/* Слово или отсчёт */}
-        {countdown > 0 ? (
-          <Text style={[styles.countdown, { color: colors.accent }]}>
-            {countdown}
-          </Text>
+      {/* Сцена: слово. Тап — пуск/пауза, свайпы — навигация */}
+      <View
+        style={styles.stage}
+        {...swipeHandlers}
+        onLayout={(e) => setStageWidth(e.nativeEvent.layout.width)}
+      >
+        {showFocusLetter && <AnchorLines colors={colors} width={stageWidth} />}
+        {mode === 'countdown' ? (
+          // Цифра отсчёта стоит ровно там, где появится опорная буква
+          <RsvpWord
+            word={String(count)}
+            fontSize={Math.round(fontSize * 1.5)}
+            fontFamily={fontFamily}
+            colors={colors}
+            showFocus={showFocusLetter}
+            width={stageWidth}
+          />
+        ) : finished ? (
+          <FinishCard colors={colors} total={total} />
         ) : (
-          renderedWord
+          <RsvpWord
+            word={currentWord}
+            fontSize={fontSize}
+            fontFamily={fontFamily}
+            colors={colors}
+            showFocus={showFocusLetter}
+            width={stageWidth}
+          />
         )}
+      </View>
 
-        {/* Подсказка жестов снизу — только когда стоим на месте */}
-        {!playing && countdown === 0 && (
-          <View style={styles.hintBlock}>
-            <Text style={[styles.hintBig, { color: colors.text }]}>
-              ▶  Тап — старт
-            </Text>
-            <Text style={[styles.hint, { color: colors.textMuted }]}>
-              ← → свайп — ±10 слов{'\n'}↑ ↓ свайп — по абзацам
-            </Text>
+      {/* Низ: на паузе — контекст, во время чтения — тоже зона тапа */}
+      <View style={styles.lower}>
+        {paused && !finished && showContext ? (
+          <ContextView content={content} idx={idx} colors={colors} onPick={(i) => { hapticTap(); jumpTo(i); }} />
+        ) : (
+          <View style={styles.lowerTap} {...swipeHandlers}>
+            {paused && (
+              <Text style={[styles.hint, { color: colors.textMuted }]}>
+                {finished ? 'Тап — читать сначала' : 'Тап — старт · свайпы ←→ ±10 слов · ↑↓ абзацы'}
+              </Text>
+            )}
           </View>
         )}
       </View>
@@ -383,26 +486,27 @@ export default function ReaderScreen({ route, navigation }) {
       {/* Управление */}
       <View style={[styles.controls, { paddingBottom: Math.max(insets.bottom, 12) }]}>
         <View style={styles.row}>
-          <ControlBtn colors={colors} label="¶ ←" onPress={() => jumpParagraph(-1)} />
-          <ControlBtn colors={colors} label="−10" onPress={() => jump(-10)} />
+          <ControlBtn colors={colors} label="¶↑" onPress={() => jumpParagraph(-1)} a11y="Предыдущий абзац" />
+          <ControlBtn colors={colors} label="−10" onPress={() => jump(-10)} a11y="Назад на 10 слов" />
           <ControlBtn
             colors={colors}
             big
-            label={playing ? '❚❚' : '▶'}
+            label={paused ? '▶' : '❚❚'}
             onPress={togglePlay}
+            a11y={paused ? 'Читать' : 'Пауза'}
           />
-          <ControlBtn colors={colors} label="+10" onPress={() => jump(10)} />
-          <ControlBtn colors={colors} label="¶ →" onPress={() => jumpParagraph(1)} />
+          <ControlBtn colors={colors} label="+10" onPress={() => jump(10)} a11y="Вперёд на 10 слов" />
+          <ControlBtn colors={colors} label="¶↓" onPress={() => jumpParagraph(1)} a11y="Следующий абзац" />
         </View>
 
         <View style={styles.sliderRow}>
-          <Text style={[styles.wpmLabel, { color: colors.textMuted }]}>
-            {wpm}
-          </Text>
+          <TouchableOpacity onPress={() => setWpm(Math.max(100, wpm - 25))} style={styles.wpmStep}>
+            <Text style={[styles.wpmStepText, { color: colors.text }]}>−</Text>
+          </TouchableOpacity>
           <Slider
-            style={{ flex: 1, marginHorizontal: 12 }}
+            style={{ flex: 1, marginHorizontal: 6 }}
             minimumValue={100}
-            maximumValue={800}
+            maximumValue={1000}
             step={10}
             value={wpm}
             onValueChange={setWpm}
@@ -410,30 +514,275 @@ export default function ReaderScreen({ route, navigation }) {
             maximumTrackTintColor={colors.border}
             thumbTintColor={colors.accent}
           />
-          <Text style={[styles.wpmLabel, { color: colors.textMuted }]}>WPM</Text>
+          <TouchableOpacity onPress={() => setWpm(Math.min(1000, wpm + 25))} style={styles.wpmStep}>
+            <Text style={[styles.wpmStepText, { color: colors.text }]}>+</Text>
+          </TouchableOpacity>
+          <Text style={[styles.wpmLabel, { color: colors.textMuted }]}>{wpm} сл/мин</Text>
         </View>
+      </View>
+
+      <TocModal
+        visible={tocOpen}
+        onClose={() => setTocOpen(false)}
+        content={content}
+        idx={idx}
+        chapterIdx={chapterIdx}
+        colors={colors}
+        insets={insets}
+        wpm={wpm}
+        onJump={(i) => {
+          setTocOpen(false);
+          hapticBump();
+          jumpTo(i);
+        }}
+      />
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+/**
+ * Слово с опорной буквой, стоящей ВСЕГДА в одной и той же точке экрана.
+ * Левая часть прижата вправо к опорной букве, правая — влево.
+ * Длинные слова уменьшаем, чтобы влезли.
+ */
+function RsvpWord({ word, fontSize, fontFamily, colors, showFocus, width }) {
+  if (!word) return null;
+  const textStyle = { fontSize, fontFamily, color: colors.text };
+
+  if (!showFocus || !width) {
+    const fit = width ? Math.min(fontSize, (width * 0.92) / (word.length * CHAR_W)) : fontSize;
+    return (
+      <Text style={[styles.word, textStyle, { fontSize: fit }]} numberOfLines={1}>
+        {word}
+      </Text>
+    );
+  }
+
+  const f = getFocusIndex(word);
+  const before = word.slice(0, f);
+  const focus = word.charAt(f);
+  const after = word.slice(f + 1);
+
+  // Подгонка кегля: левая часть должна влезть в PIVOT*width, правая — в остаток
+  const box = fontSize * 0.72;
+  const leftSpace = width * PIVOT - box / 2 - 8;
+  const rightSpace = width * (1 - PIVOT) - box / 2 - 8;
+  let size = fontSize;
+  if (before.length) size = Math.min(size, leftSpace / (before.length * CHAR_W));
+  if (after.length) size = Math.min(size, rightSpace / (after.length * CHAR_W));
+  size = Math.max(16, Math.floor(size));
+  const focusBox = size * 0.72;
+
+  return (
+    <View style={[styles.orpRow, { width }]} pointerEvents="none">
+      <View style={[styles.orpLeft, { width: width * PIVOT - focusBox / 2 }]}>
+        <Text style={[styles.word, textStyle, { fontSize: size }]} numberOfLines={1}>
+          {before}
+        </Text>
+      </View>
+      <View style={{ width: focusBox, alignItems: 'center' }}>
+        <Text style={[styles.word, styles.focusChar, textStyle, { fontSize: size, color: colors.accent }]}>
+          {focus}
+        </Text>
+      </View>
+      <View style={styles.orpRight}>
+        <Text style={[styles.word, textStyle, { fontSize: size }]} numberOfLines={1}>
+          {after}
+        </Text>
       </View>
     </View>
   );
 }
 
-function ControlBtn({ colors, label, onPress, big }) {
+/** Горизонтальные якорные линии с засечками ровно над/под опорной буквой. */
+function AnchorLines({ colors, width }) {
+  if (!width) return null;
+  const x = width * PIVOT;
+  return (
+    <>
+      <View pointerEvents="none" style={[styles.anchorLine, { top: '30%', backgroundColor: colors.border }]} />
+      <View pointerEvents="none" style={[styles.tick, { top: '30%', left: x - 1, backgroundColor: colors.accent }]} />
+      <View pointerEvents="none" style={[styles.anchorLine, { bottom: '30%', backgroundColor: colors.border }]} />
+      <View
+        pointerEvents="none"
+        style={[styles.tick, { bottom: '30%', left: x - 1, backgroundColor: colors.accent }]}
+      />
+    </>
+  );
+}
+
+function FinishCard({ colors, total }) {
+  return (
+    <View style={{ alignItems: 'center', paddingHorizontal: 24 }} pointerEvents="none">
+      <Text style={{ fontSize: 52 }}>🎉</Text>
+      <Text style={[styles.finishTitle, { color: colors.text }]}>Книга прочитана!</Text>
+      <Text style={{ color: colors.textMuted, textAlign: 'center' }}>
+        {formatNumber(total)} слов. Отличная работа.
+      </Text>
+    </View>
+  );
+}
+
+/** Текст вокруг текущего слова. Тап по слову — перейти к нему. */
+function ContextView({ content, idx, colors, onPick }) {
+  const range = useMemo(() => {
+    const arr = content.breaksArr;
+    const k = lastLE(arr, idx);
+    let start = k >= 0 ? arr[k] : 0;
+    // Если слово в самом начале абзаца — покажем и хвост предыдущего
+    if (idx - start < 12 && k > 0) start = Math.max(arr[k - 1], idx - 60);
+    start = Math.max(start, idx - 120);
+    let end = Math.min(content.words.length, idx + 140);
+    // Заканчиваем на границе абзаца, если она близко
+    const nextBreak = arr[lastLE(arr, idx) + 1];
+    if (nextBreak && nextBreak > idx + 40 && nextBreak < end) end = nextBreak;
+    return [start, end];
+  }, [content, idx]);
+
+  const scrollRef = useRef(null);
+  const parts = [];
+  for (let i = range[0]; i < range[1]; i++) {
+    if (i > range[0]) parts.push(content.breaks.has(i) ? '\n\n' : ' ');
+    const current = i === idx;
+    parts.push(
+      <Text
+        key={i}
+        onPress={() => onPick(i)}
+        style={
+          current
+            ? { backgroundColor: colors.accentSoft, color: colors.accent, fontWeight: '700' }
+            : undefined
+        }
+      >
+        {content.words[i]}
+      </Text>
+    );
+  }
+
+  return (
+    <View style={[styles.contextBox, { borderColor: colors.border, backgroundColor: colors.surface }]}>
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={{ padding: 14 }}
+        onContentSizeChange={(w, h) => {
+          // Держим текущее слово примерно в первой трети
+          const ratio = (idx - range[0]) / Math.max(1, range[1] - range[0]);
+          scrollRef.current?.scrollTo({ y: Math.max(0, h * ratio - 60), animated: false });
+        }}
+      >
+        <Text style={[styles.contextText, { color: colors.textMuted }]}>{parts}</Text>
+      </ScrollView>
+    </View>
+  );
+}
+
+function TocModal({ visible, onClose, content, idx, chapterIdx, colors, insets, onJump, wpm }) {
+  const [seek, setSeek] = useState(idx);
+  useEffect(() => {
+    if (visible) setSeek(idx);
+  }, [visible, idx]);
+  if (!content) return null;
+  const total = content.words.length;
+  const chapters = content.chapters;
+  const seekChapter = chapters.length ? chapters[lastLE(chapters.map((c) => c.index), seek)] : null;
+  const preview = content.words.slice(seek, seek + 8).join(' ');
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <TouchableOpacity style={styles.modalBg} activeOpacity={1} onPress={onClose}>
+        <TouchableOpacity
+          activeOpacity={1}
+          style={[
+            styles.sheet,
+            { backgroundColor: colors.surface, borderColor: colors.border, paddingBottom: Math.max(insets.bottom, 16) },
+          ]}
+        >
+          <View style={[styles.grabber, { backgroundColor: colors.border }]} />
+          <Text style={[styles.sheetLabel, { color: colors.textMuted }]}>ПЕРЕМОТКА</Text>
+          <Text style={[styles.seekPreview, { color: colors.text }]} numberOfLines={1}>
+            {((seek / Math.max(1, total - 1)) * 100).toFixed(1)}% · {preview}
+          </Text>
+          {seekChapter && (
+            <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
+              {seekChapter.title}
+            </Text>
+          )}
+          <Slider
+            style={{ marginVertical: 8 }}
+            minimumValue={0}
+            maximumValue={Math.max(1, total - 1)}
+            step={1}
+            value={seek}
+            onValueChange={setSeek}
+            minimumTrackTintColor={colors.accent}
+            maximumTrackTintColor={colors.border}
+            thumbTintColor={colors.accent}
+          />
+          <TouchableOpacity
+            onPress={() => onJump(seek)}
+            style={[styles.btn, { backgroundColor: colors.buttonBg, alignItems: 'center', marginBottom: 12 }]}
+          >
+            <Text style={{ color: colors.buttonText, fontWeight: '600' }}>Перейти сюда</Text>
+          </TouchableOpacity>
+
+          {chapters.length > 0 && (
+            <>
+              <Text style={[styles.sheetLabel, { color: colors.textMuted }]}>ОГЛАВЛЕНИЕ · {chapters.length}</Text>
+              <FlatList
+                style={{ maxHeight: 360 }}
+                data={chapters}
+                keyExtractor={(c, i) => `${c.index}_${i}`}
+                initialScrollIndex={Math.max(0, Math.min(chapterIdx, chapters.length - 1))}
+                getItemLayout={(_, i) => ({ length: 48, offset: 48 * i, index: i })}
+                renderItem={({ item, index }) => {
+                  const current = index === chapterIdx;
+                  const nextIndex = chapters[index + 1]?.index ?? total;
+                  const len = Math.max(0, nextIndex - item.index);
+                  return (
+                    <TouchableOpacity
+                      onPress={() => onJump(item.index)}
+                      style={[styles.tocItem, current && { backgroundColor: colors.accentSoft }]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          flex: 1,
+                          color: current ? colors.accent : colors.text,
+                          fontWeight: current ? '700' : '500',
+                          paddingLeft: (Math.min(item.level || 1, 3) - 1) * 14,
+                        }}
+                      >
+                        {item.title}
+                      </Text>
+                      <Text style={{ color: colors.textMuted, fontSize: 12, marginLeft: 8 }}>
+                        {formatDuration(estimateRemainingMs(len, wpm))}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            </>
+          )}
+        </TouchableOpacity>
+      </TouchableOpacity>
+    </Modal>
+  );
+}
+
+function ControlBtn({ colors, label, onPress, big, a11y }) {
   return (
     <TouchableOpacity
       onPress={onPress}
+      accessibilityLabel={a11y}
       style={[
         styles.ctrlBtn,
         big && styles.ctrlBtnBig,
         { backgroundColor: big ? colors.buttonBg : colors.surface, borderColor: colors.border },
       ]}
     >
-      <Text
-        style={{
-          color: big ? colors.buttonText : colors.text,
-          fontSize: big ? 22 : 16,
-          fontWeight: '600',
-        }}
-      >
+      <Text style={{ color: big ? colors.buttonText : colors.text, fontSize: big ? 22 : 16, fontWeight: '600' }}>
         {label}
       </Text>
     </TouchableOpacity>
@@ -449,52 +798,45 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingTop: 12,
+    paddingTop: 10,
+    gap: 12,
   },
-  topText: { fontSize: 12, letterSpacing: 0.3 },
+  topText: { fontSize: 12, letterSpacing: 0.3, flexShrink: 1 },
   stage: {
-    flex: 1,
+    height: 220,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+    marginTop: 12,
   },
-  anchorLine: {
-    position: 'absolute',
-    left: '20%',
-    right: '20%',
-    height: 1,
-  },
-  wordRow: { flexDirection: 'row', alignItems: 'baseline' },
-  word: { fontWeight: '500', letterSpacing: 0.5 },
-  wordPart: { fontWeight: '500', letterSpacing: 0.5 },
-  wordFocus: { fontWeight: '700', letterSpacing: 0.5 },
-  countdown: { fontSize: 120, fontWeight: '200', opacity: 0.85 },
-  hintBlock: {
-    position: 'absolute',
-    bottom: 24,
-    alignItems: 'center',
-  },
-  hintBig: { fontSize: 16, fontWeight: '600', marginBottom: 8 },
-  hint: { fontSize: 12, lineHeight: 18, textAlign: 'center' },
+  anchorLine: { position: 'absolute', left: '8%', right: '8%', height: 1 },
+  tick: { position: 'absolute', width: 2, height: 8 },
+  orpRow: { flexDirection: 'row', alignItems: 'center' },
+  orpLeft: { alignItems: 'flex-end', overflow: 'visible' },
+  orpRight: { flex: 1, alignItems: 'flex-start' },
+  word: { fontWeight: '500', letterSpacing: 0.3 },
+  focusChar: { fontWeight: '700' },
+  finishTitle: { fontSize: 22, fontWeight: '700', marginVertical: 8 },
+  lower: { flex: 1, paddingHorizontal: 16, paddingBottom: 12 },
+  lowerTap: { flex: 1, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 12 },
+  hint: { fontSize: 12, textAlign: 'center' },
+  contextBox: { flex: 1, borderWidth: 1, borderRadius: 14, overflow: 'hidden' },
+  contextText: { fontSize: 16, lineHeight: 25 },
   controls: { paddingHorizontal: 16 },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  ctrlBtn: {
-    flex: 1,
-    marginHorizontal: 4,
-    paddingVertical: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  ctrlBtn: { flex: 1, marginHorizontal: 4, paddingVertical: 12, borderRadius: 10, borderWidth: 1, alignItems: 'center' },
   ctrlBtnBig: { paddingVertical: 16 },
-  sliderRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 },
-  wpmLabel: { fontSize: 12, minWidth: 36, textAlign: 'center' },
+  sliderRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 },
+  wpmStep: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  wpmStepText: { fontSize: 22, fontWeight: '500' },
+  wpmLabel: { fontSize: 12, minWidth: 72, textAlign: 'right' },
   errTitle: { fontSize: 18, fontWeight: '600', marginBottom: 8, textAlign: 'center' },
   errText: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
   btn: { paddingHorizontal: 20, paddingVertical: 12, borderRadius: 10 },
+  modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  sheet: { borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: 1, paddingHorizontal: 16, paddingTop: 8 },
+  grabber: { width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 12 },
+  sheetLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 1, marginBottom: 6, marginTop: 4 },
+  seekPreview: { fontSize: 15, fontWeight: '500' },
+  tocItem: { height: 48, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, borderRadius: 10 },
 });

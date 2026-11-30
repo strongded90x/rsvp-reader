@@ -1,20 +1,23 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as FileSystem from 'expo-file-system/legacy';
+import {
+  importFile,
+  writeTextFile,
+  readBytes,
+  readText,
+  writeText,
+  removeFile,
+  cachePath,
+} from './fileStore';
+import { detectFormat, sniffFormat, parseBookBytes } from '../parsers';
 
 const LIBRARY_KEY = '@rsvp:library';
 const PROGRESS_PREFIX = '@rsvp:progress:';
+const WELCOME_KEY = '@rsvp:welcomeAdded';
 
-const BOOKS_DIR = FileSystem.documentDirectory + 'books/';
+// Меняем, когда парсеры начинают выдавать другой результат — старый кэш перестроится
+export const PARSER_VERSION = 2;
 
-async function ensureBooksDir() {
-  const info = await FileSystem.getInfoAsync(BOOKS_DIR);
-  if (!info.exists) {
-    await FileSystem.makeDirectoryAsync(BOOKS_DIR, { intermediates: true });
-  }
-}
-
-// Book shape:
-// { id, title, author, format, localPath, addedAt, sizeBytes, wordCount }
+// Book: { id, title, author, format, localPath, addedAt, sizeBytes, wordCount, chapterCount, lastOpenedAt }
 
 export async function getLibrary() {
   try {
@@ -30,48 +33,147 @@ export async function setLibrary(books) {
   await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(books));
 }
 
-/**
- * Копируем файл книги в локальную папку приложения, создаём запись в библиотеке.
- */
-export async function importBook({ sourceUri, originalName, format, meta }) {
-  await ensureBooksDir();
+export async function updateBook(bookId, patch) {
+  const lib = await getLibrary();
+  const idx = lib.findIndex((b) => b.id === bookId);
+  if (idx < 0) return null;
+  lib[idx] = { ...lib[idx], ...patch };
+  await setLibrary(lib);
+  return lib[idx];
+}
 
-  const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const safeName = originalName.replace(/[^\w.\-а-яА-ЯёЁ ]+/g, '_');
-  const targetPath = `${BOOKS_DIR}${id}_${safeName}`;
+function newId() {
+  return `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
 
-  // copy, а не move — source может быть в кеше и потом исчезнуть
-  await FileSystem.copyAsync({ from: sourceUri, to: targetPath });
+function safeName(name) {
+  return (name || 'book').replace(/[^\w.\-а-яА-ЯёЁ ]+/g, '_').slice(-80);
+}
 
-  const info = await FileSystem.getInfoAsync(targetPath);
+// --- Кэш разобранной книги ---
 
+async function saveCache(bookId, parsed) {
+  const payload = {
+    v: PARSER_VERSION,
+    // слова никогда не содержат пробелов — храним одной строкой, так в разы компактнее
+    text: parsed.words.join(' '),
+    breaks: parsed.paragraphBreaks,
+    chapters: parsed.chapters || [],
+  };
+  try {
+    await writeText(cachePath(bookId), JSON.stringify(payload));
+  } catch (e) {
+    console.warn('saveCache failed', e);
+  }
+}
+
+async function loadCache(bookId) {
+  const raw = await readText(cachePath(bookId));
+  if (!raw) return null;
+  try {
+    const c = JSON.parse(raw);
+    if (c.v !== PARSER_VERSION) return null;
+    return {
+      words: c.text ? c.text.split(' ') : [],
+      paragraphBreaks: c.breaks || [],
+      chapters: c.chapters || [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Слова книги: из кэша, а если его нет — разбираем файл и кэшируем. */
+export async function loadBookContent(book) {
+  const cached = await loadCache(book.id);
+  if (cached && cached.words.length) return cached;
+  const bytes = await readBytes(book.localPath);
+  const parsed = await parseBookBytes(bytes, book.format);
+  await saveCache(book.id, parsed);
+  return parsed;
+}
+
+// --- Добавление книг ---
+
+async function finalizeImport({ id, path, size, name, format, parsed }) {
   const book = {
     id,
-    title: meta?.title || originalName.replace(/\.[^.]+$/, ''),
-    author: meta?.author || 'Неизвестен',
+    title: parsed.title || (name || '').replace(/(\.fb2)?\.[^.]+$/i, '') || 'Без названия',
+    author: parsed.author || 'Неизвестен',
     format,
-    localPath: targetPath,
+    localPath: path,
     addedAt: Date.now(),
-    sizeBytes: info.size ?? 0,
-    wordCount: meta?.wordCount ?? 0,
+    sizeBytes: size,
+    wordCount: parsed.words.length,
+    chapterCount: parsed.chapters?.length || 0,
   };
-
+  await saveCache(id, parsed);
   const lib = await getLibrary();
   lib.unshift(book);
   await setLibrary(lib);
   return book;
 }
 
+/**
+ * Импорт файла по URI (из пикера или «Открыть с помощью»).
+ * name может быть пустым — тогда формат угадываем по содержимому.
+ */
+export async function importBookFromUri(uri, name) {
+  const id = newId();
+  const { path, size } = await importFile(uri, `${id}_${safeName(name || 'book')}`);
+  try {
+    const bytes = await readBytes(path);
+    const format = detectFormat(name) || (await sniffFormat(bytes));
+    if (!format) {
+      throw new Error('Не удалось распознать формат. Поддерживаются TXT, EPUB, FB2, FB2.ZIP и PDF.');
+    }
+    const parsed = await parseBookBytes(bytes, format);
+    return await finalizeImport({ id, path, size, name, format, parsed });
+  } catch (e) {
+    await removeFile(path);
+    throw e;
+  }
+}
+
+/** Книга из вставленного текста. */
+export async function importBookFromText(title, text, author = 'Вставленный текст') {
+  const id = newId();
+  const { path, size } = await writeTextFile(`${id}_text.txt`, text);
+  try {
+    const parsed = await parseBookBytes(await readBytes(path), 'txt');
+    return await finalizeImport({
+      id,
+      path,
+      size,
+      name: '',
+      format: 'txt',
+      parsed: { ...parsed, title: title?.trim() || firstWords(text), author },
+    });
+  } catch (e) {
+    await removeFile(path);
+    throw e;
+  }
+}
+
+function firstWords(text) {
+  const t = text.replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ');
+  return t.length > 48 ? `${t.slice(0, 48)}…` : t || 'Без названия';
+}
+
+/** Один раз кладём в пустую библиотеку книгу-инструкцию. */
+export async function ensureWelcomeBook({ title, author, text }) {
+  if (await AsyncStorage.getItem(WELCOME_KEY)) return null;
+  await AsyncStorage.setItem(WELCOME_KEY, '1');
+  const lib = await getLibrary();
+  if (lib.length) return null;
+  return importBookFromText(title, text, author);
+}
+
 export async function deleteBook(bookId) {
   const lib = await getLibrary();
   const book = lib.find((b) => b.id === bookId);
-  if (book?.localPath) {
-    try {
-      await FileSystem.deleteAsync(book.localPath, { idempotent: true });
-    } catch (e) {
-      console.warn('deleteBook file failed', e);
-    }
-  }
+  if (book?.localPath) await removeFile(book.localPath);
+  await removeFile(cachePath(bookId));
   await setLibrary(lib.filter((b) => b.id !== bookId));
   await AsyncStorage.removeItem(PROGRESS_PREFIX + bookId);
 }
@@ -79,12 +181,10 @@ export async function deleteBook(bookId) {
 export async function renameBook(bookId, newTitle) {
   const trimmed = (newTitle || '').trim();
   if (!trimmed) return;
-  const lib = await getLibrary();
-  const idx = lib.findIndex((b) => b.id === bookId);
-  if (idx < 0) return;
-  lib[idx] = { ...lib[idx], title: trimmed };
-  await setLibrary(lib);
+  await updateBook(bookId, { title: trimmed });
 }
+
+// --- Прогресс ---
 
 export async function getProgress(bookId) {
   try {
@@ -95,9 +195,10 @@ export async function getProgress(bookId) {
   }
 }
 
-export async function setProgress(bookId, wordIndex) {
+export async function setProgress(bookId, wordIndex, extra = {}) {
+  const prev = await getProgress(bookId);
   await AsyncStorage.setItem(
     PROGRESS_PREFIX + bookId,
-    JSON.stringify({ wordIndex, updatedAt: Date.now() })
+    JSON.stringify({ ...prev, ...extra, wordIndex, updatedAt: Date.now() })
   );
 }

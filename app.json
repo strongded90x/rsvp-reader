@@ -2,7 +2,7 @@
   "expo": {
     "name": "RSVP Reader",
     "slug": "rsvp-reader",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
@@ -14,22 +14,48 @@
     "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.umidjon.rsvpreader"
+      "bundleIdentifier": "com.umidjon.rsvpreader",
+      "infoPlist": {
+        "LSSupportsOpeningDocumentsInPlace": false,
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Books",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": ["org.idpf.epub-container", "com.adobe.pdf", "public.plain-text"]
+          }
+        ]
+      }
     },
     "android": {
       "package": "com.umidjon.rsvpreader",
+      "versionCode": 2,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B0B0B"
-      }
+      },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": ["DEFAULT", "BROWSABLE"],
+          "data": [
+            { "scheme": "content", "mimeType": "application/epub+zip" },
+            { "scheme": "content", "mimeType": "application/pdf" },
+            { "scheme": "content", "mimeType": "text/plain" },
+            { "scheme": "content", "mimeType": "application/x-fictionbook+xml" },
+            { "scheme": "content", "mimeType": "application/x-fictionbook" },
+            { "scheme": "content", "mimeType": "application/x-fb2" },
+            { "scheme": "content", "mimeType": "application/zip" },
+            { "scheme": "content", "mimeType": "application/x-zip-compressed" },
+            { "scheme": "content", "mimeType": "application/octet-stream" },
+            { "scheme": "file", "mimeType": "application/epub+zip" },
+            { "scheme": "file", "mimeType": "application/pdf" },
+            { "scheme": "file", "mimeType": "text/plain" }
+          ]
+        }
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    },
-    "extra": {
-      "eas": {
-        "projectId": "REPLACE_WITH_YOUR_PROJECT_ID"
-      }
     }
   }
 }

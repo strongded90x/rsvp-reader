@@ -1,31 +1,39 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   FlatList,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   ActivityIndicator,
   Modal,
   TextInput,
+  Linking,
+  Platform,
+  KeyboardAvoidingView,
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, StackActions } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useThemeMode } from '../theme/ThemeContext';
 import {
   getLibrary,
-  setLibrary,
-  importBook,
+  importBookFromUri,
+  importBookFromText,
+  ensureWelcomeBook,
   deleteBook,
   renameBook,
   getProgress,
 } from '../storage/library';
-import { getLastBookId, estimateRemainingMs, formatDuration } from '../storage/stats';
-import { detectFormat, parseBook } from '../parsers';
-import { hapticTap, hapticBump } from '../utils/haptics';
+import { getLastBookId, estimateRemainingMs, formatDuration, formatNumber } from '../storage/stats';
+import { SUPPORTED_LABEL, formatLabel } from '../parsers';
+import { WELCOME_TITLE, WELCOME_AUTHOR, WELCOME_TEXT } from '../content/welcome';
+import { hapticTap, hapticBump, hapticSuccess } from '../utils/haptics';
+import { notify, confirm } from '../utils/dialogs';
+
+// URI, пришедшие через «Открыть с помощью», обрабатываем ровно один раз
+const handledUris = new Set();
 
 export default function LibraryScreen({ navigation }) {
   const { colors, wpm } = useThemeMode();
@@ -34,9 +42,13 @@ export default function LibraryScreen({ navigation }) {
   const [books, setBooks] = useState([]);
   const [progressMap, setProgressMap] = useState({});
   const [lastBookId, setLastBookIdState] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(null); // текст индикатора или null
+  const [query, setQuery] = useState('');
 
-  // Модалки
+  const [addOpen, setAddOpen] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteTitle, setPasteTitle] = useState('');
+  const [pasteText, setPasteText] = useState('');
   const [menuBook, setMenuBook] = useState(null);
   const [renameBookId, setRenameBookId] = useState(null);
   const [renameText, setRenameText] = useState('');
@@ -45,16 +57,84 @@ export default function LibraryScreen({ navigation }) {
     const lib = await getLibrary();
     setBooks(lib);
     const map = {};
-    for (const b of lib) {
-      map[b.id] = await getProgress(b.id);
-    }
+    for (const b of lib) map[b.id] = await getProgress(b.id);
     setProgressMap(map);
     setLastBookIdState(await getLastBookId());
   }, []);
 
-  useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
+  useFocusEffect(
+    useCallback(() => {
+      refresh();
+    }, [refresh])
+  );
 
-  const handleAdd = async () => {
+  // Первый запуск — кладём книгу-инструкцию
+  useEffect(() => {
+    ensureWelcomeBook({ title: WELCOME_TITLE, author: WELCOME_AUTHOR, text: WELCOME_TEXT })
+      .then((b) => b && refresh())
+      .catch((e) => console.warn('welcome book failed', e));
+  }, [refresh]);
+
+  const openBook = useCallback(
+    (book) => {
+      hapticTap();
+      navigation.navigate('Reader', { book });
+    },
+    [navigation]
+  );
+
+  const runImport = useCallback(
+    async (label, fn, { open = false } = {}) => {
+      setBusy(label);
+      try {
+        const book = await fn();
+        hapticSuccess();
+        await refresh();
+        if (open && book) {
+          navigation.dispatch(StackActions.popToTop());
+          navigation.navigate('Reader', { book });
+        }
+        return book;
+      } catch (e) {
+        console.warn('import error', e);
+        notify('Не удалось открыть книгу', e?.message || 'Файл повреждён или пустой.');
+        return null;
+      } finally {
+        setBusy(null);
+      }
+    },
+    [refresh, navigation]
+  );
+
+  // «Открыть с помощью → RSVP Reader» из файлового менеджера / Telegram
+  const pendingUriRef = useRef(null);
+  const handleIncoming = useCallback(
+    (url) => {
+      if (!url || handledUris.has(url)) return;
+      if (!/^(content|file):\/\//i.test(url)) return;
+      handledUris.add(url);
+      let name = '';
+      try {
+        name = decodeURIComponent(url.split('/').pop() || '');
+      } catch {}
+      if (!/\.\w{2,5}$/.test(name)) name = '';
+      runImport('Открываем файл…', () => importBookFromUri(url, name), { open: true });
+    },
+    [runImport]
+  );
+  pendingUriRef.current = handleIncoming;
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
+    Linking.getInitialURL()
+      .then((u) => pendingUriRef.current(u))
+      .catch(() => {});
+    const sub = Linking.addEventListener('url', (e) => pendingUriRef.current(e.url));
+    return () => sub.remove();
+  }, []);
+
+  const pickFile = async () => {
+    setAddOpen(false);
     let asset;
     try {
       const result = await DocumentPicker.getDocumentAsync({
@@ -62,105 +142,69 @@ export default function LibraryScreen({ navigation }) {
         copyToCacheDirectory: true,
         multiple: false,
       });
-      if (result.canceled) return;
-      if (!result.assets || result.assets.length === 0) return;
+      if (result.canceled || !result.assets?.length) return;
       asset = result.assets[0];
     } catch (e) {
-      console.warn('DocumentPicker error', e);
-      Alert.alert(
-        'Не удалось открыть файл',
-        `Системный пикер не отвечает. ${e?.message || ''}`
-      );
+      notify('Не удалось открыть файл', `Системный выбор файлов не отвечает. ${e?.message || ''}`);
       return;
     }
-
-    const format = detectFormat(asset.name);
-    if (!format) {
-      Alert.alert(
-        'Неподдерживаемый формат',
-        `Файл "${asset.name}" не распознан. Поддерживаются TXT, EPUB, FB2.`
-      );
-      return;
-    }
-    if (format === 'pdf') {
-      Alert.alert(
-        'PDF пока не поддерживается',
-        'Сконвертируйте файл в EPUB (например через Calibre) и откройте снова.'
-      );
-      return;
-    }
-
-    setLoading(true);
-    let tempBook = null;
-    try {
-      tempBook = await importBook({
-        sourceUri: asset.uri,
-        originalName: asset.name,
-        format,
-        meta: {},
-      });
-      const parsed = await parseBook(tempBook.localPath, format);
-      const lib = await getLibrary();
-      const idx = lib.findIndex((b) => b.id === tempBook.id);
-      if (idx >= 0) {
-        lib[idx] = {
-          ...lib[idx],
-          title: parsed.title || lib[idx].title,
-          author: parsed.author || lib[idx].author,
-          wordCount: parsed.words.length,
-        };
-        await setLibrary(lib);
-      }
-    } catch (e) {
-      console.warn('import/parse error', e);
-      Alert.alert(
-        'Не удалось прочитать книгу',
-        e?.message || 'Файл повреждён или пустой.'
-      );
-      if (tempBook) {
-        try { await deleteBook(tempBook.id); } catch {}
-      }
-    } finally {
-      setLoading(false);
-      await refresh();
-    }
+    const big = (asset.size || 0) > 8 * 1024 * 1024;
+    runImport(big ? 'Большой файл, это займёт время…' : 'Импортируем книгу…', () =>
+      importBookFromUri(asset.uri, asset.name)
+    );
   };
 
-  const openBook = (book) => {
-    hapticTap();
-    navigation.navigate('Reader', { book });
+  const savePasted = async () => {
+    const text = pasteText.trim();
+    if (text.split(/\s+/).length < 3) {
+      notify('Слишком мало текста', 'Вставьте хотя бы пару предложений.');
+      return;
+    }
+    setPasteOpen(false);
+    const book = await runImport('Сохраняем текст…', () => importBookFromText(pasteTitle, text));
+    if (book) {
+      setPasteText('');
+      setPasteTitle('');
+      openBook(book);
+    }
   };
 
   const lastBook = lastBookId ? books.find((b) => b.id === lastBookId) : null;
+  const q = query.trim().toLowerCase();
+  const visible = q
+    ? books.filter((b) => `${b.title} ${b.author}`.toLowerCase().includes(q))
+    : books;
+
+  const bookStats = (book) => {
+    const p = progressMap[book.id];
+    const read = p?.wordIndex || 0;
+    const percent = p?.finished ? 100 : book.wordCount > 0 ? Math.min(100, ((read + 1) / book.wordCount) * 100) : 0;
+    const left = p?.finished ? 0 : Math.max(0, book.wordCount - read);
+    return { percent: read > 0 || p?.finished ? percent : 0, left, finished: !!p?.finished };
+  };
 
   const renderBook = ({ item }) => {
-    const progress = progressMap[item.id];
-    const wordsRead = progress?.wordIndex || 0;
-    const percent = item.wordCount > 0
-      ? Math.min(100, (wordsRead / item.wordCount) * 100) : 0;
-    const wordsLeft = Math.max(0, item.wordCount - wordsRead);
-    const remaining = estimateRemainingMs(wordsLeft, wpm);
-
+    const { percent, left, finished } = bookStats(item);
     return (
       <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <TouchableOpacity style={styles.cardContent} onPress={() => openBook(item)} activeOpacity={0.7}>
           <View style={styles.cardRow}>
             <View style={[styles.badge, { backgroundColor: colors.accentSoft }]}>
-              <Text style={[styles.badgeText, { color: colors.accent }]}>
-                {item.format.toUpperCase()}
-              </Text>
+              <Text style={[styles.badgeText, { color: colors.accent }]}>{formatLabel(item.format)}</Text>
             </View>
             <View style={styles.cardBody}>
-              <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+              <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
                 {item.title}
               </Text>
               <Text style={[styles.author, { color: colors.textMuted }]} numberOfLines={1}>
                 {item.author}
               </Text>
               <Text style={[styles.meta, { color: colors.textMuted }]}>
-                {item.wordCount ? `${item.wordCount.toLocaleString('ru')} слов` : '—'}
-                {percent > 0 ? `  ·  ${percent.toFixed(0)}%` : ''}
-                {wordsLeft > 0 && item.wordCount ? `  ·  ≈ ${formatDuration(remaining)}` : ''}
+                {item.wordCount ? `${formatNumber(item.wordCount)} слов` : '—'}
+                {finished ? '  ·  ✓ прочитана' : percent > 0 ? `  ·  ${percent.toFixed(0)}%` : ''}
+                {!finished && left > 0 && item.wordCount
+                  ? `  ·  ≈ ${formatDuration(estimateRemainingMs(left, wpm))}`
+                  : ''}
               </Text>
             </View>
           </View>
@@ -172,8 +216,12 @@ export default function LibraryScreen({ navigation }) {
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.menuBtn}
-          onPress={() => { hapticTap(); setMenuBook(item); }}
+          onPress={() => {
+            hapticTap();
+            setMenuBook(item);
+          }}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityLabel="Действия с книгой"
         >
           <Text style={[styles.menuBtnText, { color: colors.textMuted }]}>⋯</Text>
         </TouchableOpacity>
@@ -181,139 +229,227 @@ export default function LibraryScreen({ navigation }) {
     );
   };
 
-  const renderContinue = () => {
-    if (!lastBook) return null;
-    const progress = progressMap[lastBook.id];
-    const wordsRead = progress?.wordIndex || 0;
-    const percent = lastBook.wordCount > 0
-      ? Math.min(100, (wordsRead / lastBook.wordCount) * 100) : 0;
-    const wordsLeft = Math.max(0, lastBook.wordCount - wordsRead);
-    const remaining = estimateRemainingMs(wordsLeft, wpm);
-    return (
-      <TouchableOpacity
-        onPress={() => openBook(lastBook)}
-        activeOpacity={0.85}
-        style={[styles.continueCard, { backgroundColor: colors.buttonBg }]}
-      >
-        <Text style={[styles.continueLabel, { color: colors.buttonText, opacity: 0.7 }]}>
-          ПРОДОЛЖИТЬ ЧТЕНИЕ
-        </Text>
-        <Text style={[styles.continueTitle, { color: colors.buttonText }]} numberOfLines={1}>
-          {lastBook.title}
-        </Text>
-        <Text style={[styles.continueMeta, { color: colors.buttonText, opacity: 0.7 }]}>
-          {percent.toFixed(0)}%
-          {wordsLeft > 0 ? `  ·  ≈ ${formatDuration(remaining)} до конца` : '  ·  завершено'}
-        </Text>
-      </TouchableOpacity>
-    );
-  };
+  const renderHeader = () => (
+    <View>
+      {lastBook && !q && (() => {
+        const { percent, left, finished } = bookStats(lastBook);
+        return (
+          <TouchableOpacity
+            onPress={() => openBook(lastBook)}
+            activeOpacity={0.85}
+            style={[styles.continueCard, { backgroundColor: colors.buttonBg }]}
+          >
+            <Text style={[styles.continueLabel, { color: colors.buttonText }]}>ПРОДОЛЖИТЬ ЧТЕНИЕ</Text>
+            <Text style={[styles.continueTitle, { color: colors.buttonText }]} numberOfLines={1}>
+              {lastBook.title}
+            </Text>
+            <Text style={[styles.continueMeta, { color: colors.buttonText }]}>
+              {finished
+                ? 'прочитана ✓'
+                : `${percent.toFixed(0)}%  ·  ≈ ${formatDuration(estimateRemainingMs(left, wpm))} до конца`}
+            </Text>
+            <View style={[styles.continueBar, { backgroundColor: colors.buttonText + '33' }]}>
+              <View style={{ width: `${percent}%`, height: '100%', backgroundColor: colors.accent }} />
+            </View>
+          </TouchableOpacity>
+        );
+      })()}
+      {books.length > 4 && (
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Поиск по названию или автору"
+          placeholderTextColor={colors.textMuted}
+          style={[styles.search, { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border }]}
+        />
+      )}
+    </View>
+  );
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: 8 }]}>
-      {books.length === 0 && !loading && (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {books.length === 0 && !busy ? (
         <View style={styles.empty}>
           <Text style={styles.emptyEmoji}>📖</Text>
           <Text style={[styles.emptyTitle, { color: colors.text }]}>Библиотека пуста</Text>
           <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-            Добавьте книгу в формате TXT, EPUB или FB2, чтобы начать читать.
+            Добавьте книгу ({SUPPORTED_LABEL}) или вставьте любой текст.
           </Text>
           <TouchableOpacity
-            onPress={() => { hapticBump(); handleAdd(); }}
+            onPress={() => {
+              hapticBump();
+              setAddOpen(true);
+            }}
             style={[styles.emptyBtn, { backgroundColor: colors.buttonBg }]}
           >
-            <Text style={[styles.emptyBtnText, { color: colors.buttonText }]}>
-              + Добавить книгу
-            </Text>
+            <Text style={[styles.emptyBtnText, { color: colors.buttonText }]}>+ Добавить</Text>
           </TouchableOpacity>
         </View>
+      ) : (
+        <FlatList
+          data={visible}
+          keyExtractor={(b) => b.id}
+          renderItem={renderBook}
+          ListHeaderComponent={renderHeader()}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ padding: 16, paddingBottom: 110 + insets.bottom }}
+          ListEmptyComponent={
+            q ? <Text style={{ color: colors.textMuted, textAlign: 'center', marginTop: 24 }}>Ничего не нашлось</Text> : null
+          }
+        />
       )}
 
-      <FlatList
-        data={books}
-        keyExtractor={(b) => b.id}
-        renderItem={renderBook}
-        ListHeaderComponent={renderContinue}
-        contentContainerStyle={{ padding: 16, paddingBottom: 96 + insets.bottom }}
-      />
-
-      {loading && (
+      {busy && (
         <View style={[styles.loader, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <ActivityIndicator color={colors.accent} />
-          <Text style={{ color: colors.text, marginTop: 8 }}>Импортируем книгу…</Text>
+          <Text style={{ color: colors.text, marginTop: 8 }}>{busy}</Text>
         </View>
       )}
 
-      {/* FAB "+" — всегда виден, не только когда есть книги */}
+      {/* Плавающие кнопки */}
       <TouchableOpacity
-        onPress={() => { hapticBump(); handleAdd(); }}
+        onPress={() => {
+          hapticTap();
+          navigation.navigate('Settings');
+        }}
         style={[
-          styles.fab,
-          { backgroundColor: colors.buttonBg, bottom: 24 + insets.bottom },
+          styles.settingsBtn,
+          { backgroundColor: colors.surface, borderColor: colors.border, bottom: 32 + insets.bottom },
         ]}
-        disabled={loading}
+        accessibilityLabel="Настройки и статистика"
+      >
+        <Text style={[styles.settingsBtnText, { color: colors.text }]}>⚙</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        onPress={() => {
+          hapticBump();
+          setAddOpen(true);
+        }}
+        style={[styles.fab, { backgroundColor: colors.buttonBg, bottom: 24 + insets.bottom }]}
+        disabled={!!busy}
+        accessibilityLabel="Добавить книгу"
       >
         <Text style={[styles.fabText, { color: colors.buttonText }]}>＋</Text>
       </TouchableOpacity>
 
-      {/* Шестерёнка */}
-      <TouchableOpacity
-        onPress={() => { hapticTap(); navigation.navigate('Settings'); }}
-        style={[
-          styles.settingsBtn,
-          { backgroundColor: colors.surface, borderColor: colors.border, bottom: 96 + insets.bottom },
-        ]}
-      >
-        <Text style={[styles.settingsBtnText, { color: colors.text }]}>⚙</Text>
-      </TouchableOpacity>
+      {/* Меню добавления */}
+      <Sheet visible={addOpen} onClose={() => setAddOpen(false)} colors={colors} insets={insets}>
+        <Text style={[styles.menuTitle, { color: colors.text }]}>Добавить</Text>
+        <MenuItem colors={colors} label="📄  Файл с устройства" hint={SUPPORTED_LABEL} onPress={pickFile} />
+        <MenuItem
+          colors={colors}
+          label="📋  Вставить текст"
+          hint="Статья, письмо, конспект — что угодно"
+          onPress={() => {
+            setAddOpen(false);
+            setPasteOpen(true);
+          }}
+        />
+        {Platform.OS === 'android' && (
+          <Text style={[styles.tip, { color: colors.textMuted }]}>
+            Совет: в Telegram или файловом менеджере выберите «Открыть с помощью» → RSVP Reader.
+          </Text>
+        )}
+      </Sheet>
 
       {/* Меню книги */}
-      <Modal visible={!!menuBook} transparent animationType="fade" onRequestClose={() => setMenuBook(null)}>
-        <TouchableOpacity style={styles.modalBg} activeOpacity={1} onPress={() => setMenuBook(null)}>
-          <View style={[styles.menuSheet, { backgroundColor: colors.surface, borderColor: colors.border, paddingBottom: Math.max(insets.bottom, 16) }]}>
-            {menuBook && (
-              <>
-                <Text style={[styles.menuTitle, { color: colors.text }]} numberOfLines={1}>
-                  {menuBook.title}
-                </Text>
-                <MenuItem colors={colors} label="📖  Открыть"
-                  onPress={() => { const b = menuBook; setMenuBook(null); openBook(b); }} />
-                <MenuItem colors={colors} label="✏️  Переименовать"
-                  onPress={() => {
-                    setRenameBookId(menuBook.id);
-                    setRenameText(menuBook.title);
-                    setMenuBook(null);
-                  }} />
-                <MenuItem colors={colors} label="🗑  Удалить" danger
-                  onPress={() => {
-                    const b = menuBook;
-                    setMenuBook(null);
-                    Alert.alert('Удалить книгу?', `«${b.title}» будет удалена.`, [
-                      { text: 'Отмена', style: 'cancel' },
-                      { text: 'Удалить', style: 'destructive',
-                        onPress: async () => { await deleteBook(b.id); await refresh(); } },
-                    ]);
-                  }} />
-              </>
-            )}
+      <Sheet visible={!!menuBook} onClose={() => setMenuBook(null)} colors={colors} insets={insets}>
+        {menuBook && (
+          <>
+            <Text style={[styles.menuTitle, { color: colors.textMuted }]} numberOfLines={1}>
+              {menuBook.title}
+            </Text>
+            <MenuItem
+              colors={colors}
+              label="📖  Открыть"
+              onPress={() => {
+                const b = menuBook;
+                setMenuBook(null);
+                openBook(b);
+              }}
+            />
+            <MenuItem
+              colors={colors}
+              label="✏️  Переименовать"
+              onPress={() => {
+                setRenameBookId(menuBook.id);
+                setRenameText(menuBook.title);
+                setMenuBook(null);
+              }}
+            />
+            <MenuItem
+              colors={colors}
+              label="🗑  Удалить"
+              danger
+              onPress={() => {
+                const b = menuBook;
+                setMenuBook(null);
+                confirm('Удалить книгу?', `«${b.title}» и прогресс чтения будут удалены.`, 'Удалить', async () => {
+                  await deleteBook(b.id);
+                  await refresh();
+                });
+              }}
+            />
+          </>
+        )}
+      </Sheet>
+
+      {/* Вставка текста */}
+      <Modal visible={pasteOpen} transparent animationType="fade" onRequestClose={() => setPasteOpen(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.centerBg}>
+          <View style={[styles.dialog, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.dialogTitle, { color: colors.text }]}>Вставить текст</Text>
+            <TextInput
+              value={pasteTitle}
+              onChangeText={setPasteTitle}
+              placeholder="Название (необязательно)"
+              placeholderTextColor={colors.textMuted}
+              style={[styles.input, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]}
+            />
+            <TextInput
+              value={pasteText}
+              onChangeText={setPasteText}
+              placeholder="Долгое нажатие → Вставить"
+              placeholderTextColor={colors.textMuted}
+              multiline
+              textAlignVertical="top"
+              style={[
+                styles.input,
+                styles.textArea,
+                { color: colors.text, backgroundColor: colors.background, borderColor: colors.border },
+              ]}
+            />
+            <Text style={{ color: colors.textMuted, fontSize: 12, marginBottom: 12 }}>
+              {pasteText.trim() ? `${formatNumber(pasteText.trim().split(/\s+/).length)} слов` : ' '}
+            </Text>
+            <View style={styles.dialogRow}>
+              <TouchableOpacity onPress={() => setPasteOpen(false)} style={[styles.dialogBtn, { borderColor: colors.border }]}>
+                <Text style={{ color: colors.text, fontWeight: '600' }}>Отмена</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={savePasted}
+                style={[styles.dialogBtn, { backgroundColor: colors.buttonBg, borderColor: colors.buttonBg }]}
+              >
+                <Text style={{ color: colors.buttonText, fontWeight: '600' }}>Читать</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </TouchableOpacity>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* Модалка переименования */}
+      {/* Переименование */}
       <Modal visible={!!renameBookId} transparent animationType="fade" onRequestClose={() => setRenameBookId(null)}>
-        <View style={styles.modalBg}>
-          <View style={[styles.renameSheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-            <Text style={[styles.renameTitle, { color: colors.text }]}>Новое название</Text>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.centerBg}>
+          <View style={[styles.dialog, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.dialogTitle, { color: colors.text }]}>Новое название</Text>
             <TextInput
               value={renameText}
               onChangeText={setRenameText}
               autoFocus
-              style={[styles.renameInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]}
-              placeholderTextColor={colors.textMuted}
+              style={[styles.input, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]}
             />
-            <View style={styles.renameRow}>
-              <TouchableOpacity onPress={() => setRenameBookId(null)} style={[styles.renameBtn, { borderColor: colors.border }]}>
+            <View style={styles.dialogRow}>
+              <TouchableOpacity onPress={() => setRenameBookId(null)} style={[styles.dialogBtn, { borderColor: colors.border }]}>
                 <Text style={{ color: colors.text, fontWeight: '600' }}>Отмена</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -322,46 +458,66 @@ export default function LibraryScreen({ navigation }) {
                   setRenameBookId(null);
                   refresh();
                 }}
-                style={[styles.renameBtn, { backgroundColor: colors.buttonBg, borderColor: colors.buttonBg }]}
+                style={[styles.dialogBtn, { backgroundColor: colors.buttonBg, borderColor: colors.buttonBg }]}
               >
                 <Text style={{ color: colors.buttonText, fontWeight: '600' }}>Сохранить</Text>
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
 }
 
-function MenuItem({ colors, label, onPress, danger }) {
+function Sheet({ visible, onClose, colors, insets, children }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <TouchableOpacity style={styles.modalBg} activeOpacity={1} onPress={onClose}>
+        <TouchableOpacity
+          activeOpacity={1}
+          style={[
+            styles.menuSheet,
+            { backgroundColor: colors.surface, borderColor: colors.border, paddingBottom: Math.max(insets.bottom, 16) },
+          ]}
+        >
+          {children}
+        </TouchableOpacity>
+      </TouchableOpacity>
+    </Modal>
+  );
+}
+
+function MenuItem({ colors, label, hint, onPress, danger }) {
   return (
     <TouchableOpacity onPress={onPress} style={styles.menuItem}>
-      <Text style={{ color: danger ? '#E53935' : colors.text, fontSize: 16, fontWeight: '500' }}>
-        {label}
-      </Text>
+      <Text style={{ color: danger ? colors.danger : colors.text, fontSize: 16, fontWeight: '500' }}>{label}</Text>
+      {hint ? <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 2, marginLeft: 30 }}>{hint}</Text> : null}
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  empty: { alignItems: 'center', justifyContent: 'center', padding: 24, paddingTop: 80 },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   emptyEmoji: { fontSize: 64, marginBottom: 12 },
   emptyTitle: { fontSize: 22, fontWeight: '700', marginBottom: 8 },
   emptyText: { fontSize: 15, textAlign: 'center', lineHeight: 22, marginBottom: 24 },
   emptyBtn: { paddingHorizontal: 28, paddingVertical: 14, borderRadius: 14 },
   emptyBtnText: { fontSize: 16, fontWeight: '600' },
 
-  continueCard: { borderRadius: 14, padding: 16, marginBottom: 16 },
-  continueLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1.2, marginBottom: 6 },
+  continueCard: { borderRadius: 16, padding: 16, marginBottom: 16 },
+  continueLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1.2, marginBottom: 6, opacity: 0.7 },
   continueTitle: { fontSize: 18, fontWeight: '700', marginBottom: 6 },
-  continueMeta: { fontSize: 13 },
+  continueMeta: { fontSize: 13, opacity: 0.75 },
+  continueBar: { height: 3, borderRadius: 2, marginTop: 12, overflow: 'hidden' },
+
+  search: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 15, marginBottom: 12 },
 
   card: { borderRadius: 14, borderWidth: 1, padding: 14, marginBottom: 12, flexDirection: 'row', alignItems: 'center' },
   cardContent: { flex: 1 },
   cardRow: { flexDirection: 'row', alignItems: 'center' },
-  badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, marginRight: 12 },
+  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, marginRight: 12, minWidth: 46, alignItems: 'center' },
   badgeText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.5 },
   cardBody: { flex: 1 },
   title: { fontSize: 16, fontWeight: '600' },
@@ -373,46 +529,53 @@ const styles = StyleSheet.create({
   menuBtnText: { fontSize: 26, fontWeight: '600', lineHeight: 26 },
 
   fab: {
-    position: 'absolute', right: 20,
-    width: 60, height: 60, borderRadius: 30,
-    alignItems: 'center', justifyContent: 'center',
-    elevation: 4, shadowOpacity: 0.2, shadowRadius: 6, shadowOffset: { width: 0, height: 3 },
+    position: 'absolute',
+    right: 20,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
   },
-  fabText: { fontSize: 32, lineHeight: 34, fontWeight: '300' },
-
+  fabText: { fontSize: 32, lineHeight: 36, fontWeight: '300' },
   settingsBtn: {
-    position: 'absolute', right: 20,
-    width: 44, height: 44, borderRadius: 22,
-    borderWidth: 1, alignItems: 'center', justifyContent: 'center',
+    position: 'absolute',
+    right: 92,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   settingsBtnText: { fontSize: 20 },
 
   loader: {
-    position: 'absolute', top: '40%', alignSelf: 'center',
-    padding: 20, borderRadius: 12, borderWidth: 1, alignItems: 'center',
+    position: 'absolute',
+    top: '40%',
+    alignSelf: 'center',
+    padding: 20,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    maxWidth: 280,
   },
 
   modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
-  menuSheet: {
-    borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: 1,
-    paddingTop: 8, paddingHorizontal: 8,
-  },
-  menuTitle: { fontSize: 14, fontWeight: '600', paddingHorizontal: 16, paddingVertical: 12, opacity: 0.6 },
-  menuItem: { paddingHorizontal: 16, paddingVertical: 16, borderRadius: 10 },
+  centerBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center' },
+  menuSheet: { borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: 1, paddingTop: 8, paddingHorizontal: 8 },
+  menuTitle: { fontSize: 14, fontWeight: '600', paddingHorizontal: 16, paddingVertical: 12 },
+  menuItem: { paddingHorizontal: 16, paddingVertical: 14, borderRadius: 10 },
+  tip: { fontSize: 12, paddingHorizontal: 16, paddingBottom: 8, lineHeight: 17 },
 
-  renameSheet: {
-    margin: 24, marginTop: 'auto', marginBottom: 'auto',
-    borderRadius: 16, borderWidth: 1, padding: 20,
-  },
-  renameTitle: { fontSize: 16, fontWeight: '600', marginBottom: 12 },
-  renameInput: {
-    borderWidth: 1, borderRadius: 10,
-    paddingHorizontal: 12, paddingVertical: 10,
-    fontSize: 15, marginBottom: 16,
-  },
-  renameRow: { flexDirection: 'row', justifyContent: 'flex-end' },
-  renameBtn: {
-    paddingHorizontal: 18, paddingVertical: 10,
-    borderRadius: 10, borderWidth: 1, marginLeft: 8,
-  },
+  dialog: { margin: 20, borderRadius: 16, borderWidth: 1, padding: 20 },
+  dialogTitle: { fontSize: 17, fontWeight: '600', marginBottom: 12 },
+  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, marginBottom: 12 },
+  textArea: { height: 200 },
+  dialogRow: { flexDirection: 'row', justifyContent: 'flex-end' },
+  dialogBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10, borderWidth: 1, marginLeft: 8 },
 });

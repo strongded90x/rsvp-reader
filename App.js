@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -14,11 +14,12 @@ const Stack = createNativeStackNavigator();
 
 function NavStack() {
   const { isDark, colors } = useThemeMode();
+  const base = isDark ? DarkTheme : DefaultTheme;
 
   const navTheme = {
-    ...(isDark ? DarkTheme : DefaultTheme),
+    ...base,
     colors: {
-      ...(isDark ? DarkTheme.colors : DefaultTheme.colors),
+      ...base.colors,
       background: colors.background,
       card: colors.surface,
       text: colors.text,
@@ -34,44 +35,30 @@ function NavStack() {
         screenOptions={{
           headerStyle: { backgroundColor: colors.surface },
           headerTintColor: colors.text,
+          headerShadowVisible: false,
           contentStyle: { backgroundColor: colors.background },
         }}
       >
-        <Stack.Screen
-          name="Library"
-          component={LibraryScreen}
-          options={{ title: 'Библиотека' }}
-        />
+        <Stack.Screen name="Library" component={LibraryScreen} options={{ title: 'Библиотека' }} />
         <Stack.Screen
           name="Reader"
           component={ReaderScreen}
-          options={({ route }) => ({
-            title: route.params?.book?.title ?? 'Чтение',
-          })}
+          options={({ route }) => ({ title: route.params?.book?.title ?? 'Чтение' })}
         />
-        <Stack.Screen
-          name="Settings"
-          component={SettingsScreen}
-          options={{ title: 'Настройки' }}
-        />
+        <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: 'Настройки' }} />
       </Stack.Navigator>
     </NavigationContainer>
   );
 }
 
 export default function App() {
-  const [ready, setReady] = useState(false);
   const [initialSettings, setInitialSettings] = useState(null);
 
   useEffect(() => {
-    (async () => {
-      const s = await loadSettings();
-      setInitialSettings(s);
-      setReady(true);
-    })();
+    loadSettings().then(setInitialSettings);
   }, []);
 
-  if (!ready) return null;
+  if (!initialSettings) return null;
 
   return (
     <SafeAreaProvider>

@@ -1,18 +1,19 @@
-import React, { createContext, useContext, useMemo, useState, useEffect } from 'react';
-import { useColorScheme } from 'react-native';
-import { saveSettings } from '../storage/settings';
+import React, { createContext, useContext, useMemo, useState, useEffect, useCallback, useRef } from 'react';
+import { useColorScheme, Platform } from 'react-native';
+import { saveSettings, DEFAULT_SETTINGS } from '../storage/settings';
 
-const palettes = {
+export const palettes = {
   light: {
     background: '#FAFAF7',
     surface: '#FFFFFF',
     text: '#111111',
     textMuted: '#666666',
     border: '#E5E5E0',
-    accent: '#D64545',    // цвет опорной буквы
+    accent: '#D64545', // цвет опорной буквы
     accentSoft: '#F7D9D9',
     buttonBg: '#111111',
     buttonText: '#FFFFFF',
+    danger: '#D32F2F',
   },
   dark: {
     background: '#0B0B0B',
@@ -24,6 +25,31 @@ const palettes = {
     accentSoft: '#3A1B1B',
     buttonBg: '#F2F2EF',
     buttonText: '#0B0B0B',
+    danger: '#FF6B6B',
+  },
+  sepia: {
+    background: '#F4ECD8',
+    surface: '#FBF5E6',
+    text: '#3B2F22',
+    textMuted: '#7A6A55',
+    border: '#E2D5B9',
+    accent: '#C2410C',
+    accentSoft: '#F3D9C4',
+    buttonBg: '#3B2F22',
+    buttonText: '#FBF5E6',
+    danger: '#B42318',
+  },
+};
+
+export const FONT_FAMILIES = {
+  sans: { label: 'Без засечек', family: undefined },
+  serif: {
+    label: 'С засечками',
+    family: Platform.select({ ios: 'Georgia', android: 'serif', default: 'Georgia, serif' }),
+  },
+  mono: {
+    label: 'Моноширинный',
+    family: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'Menlo, Consolas, monospace' }),
   },
 };
 
@@ -31,38 +57,43 @@ const ThemeContext = createContext(null);
 
 export function ThemeProvider({ children, initialSettings }) {
   const systemScheme = useColorScheme();
+  const [settings, setSettings] = useState({ ...DEFAULT_SETTINGS, ...(initialSettings || {}) });
 
-  // themeMode: 'system' | 'light' | 'dark'
-  const [themeMode, setThemeMode] = useState(initialSettings?.themeMode ?? 'system');
-  const [wpm, setWpm] = useState(initialSettings?.wpm ?? 300);
-  const [fontSize, setFontSize] = useState(initialSettings?.fontSize ?? 48);
-  const [showFocusLetter, setShowFocusLetter] = useState(
-    initialSettings?.showFocusLetter ?? true
-  );
-
-  // сохраняем настройки при любом изменении
+  // Слайдеры дёргают настройки десятки раз в секунду — сохраняем с задержкой
+  const saveTimer = useRef(null);
   useEffect(() => {
-    saveSettings({ themeMode, wpm, fontSize, showFocusLetter });
-  }, [themeMode, wpm, fontSize, showFocusLetter]);
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => saveSettings(settings), 400);
+    return () => clearTimeout(saveTimer.current);
+  }, [settings]);
 
-  const isDark =
-    themeMode === 'system' ? systemScheme === 'dark' : themeMode === 'dark';
-  const colors = isDark ? palettes.dark : palettes.light;
+  const setSetting = useCallback((key, value) => {
+    setSettings((prev) => (prev[key] === value ? prev : { ...prev, [key]: value }));
+  }, []);
+
+  const mode = settings.themeMode;
+  const resolved = mode === 'system' ? (systemScheme === 'dark' ? 'dark' : 'light') : mode;
+  const colors = palettes[resolved] || palettes.light;
+  const isDark = resolved === 'dark';
 
   const value = useMemo(
     () => ({
       isDark,
       colors,
-      themeMode,
-      setThemeMode,
-      wpm,
-      setWpm,
-      fontSize,
-      setFontSize,
-      showFocusLetter,
-      setShowFocusLetter,
+      settings,
+      setSetting,
+      // короткие пути для частых настроек
+      themeMode: settings.themeMode,
+      setThemeMode: (v) => setSetting('themeMode', v),
+      wpm: settings.wpm,
+      setWpm: (v) => setSetting('wpm', Math.round(v)),
+      fontSize: settings.fontSize,
+      setFontSize: (v) => setSetting('fontSize', Math.round(v)),
+      showFocusLetter: settings.showFocusLetter,
+      setShowFocusLetter: (v) => setSetting('showFocusLetter', v),
+      fontFamily: FONT_FAMILIES[settings.fontFamily]?.family,
     }),
-    [isDark, colors, themeMode, wpm, fontSize, showFocusLetter]
+    [isDark, colors, settings, setSetting]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

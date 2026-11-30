@@ -1,12 +1,9 @@
-import { readTextFile, textToWords } from './utils';
+import { decodeText } from './bytes';
+import { buildFromPlainText } from './builder';
 
-export async function parseTxt(path) {
-  const raw = await readTextFile(path);
-  const { words, paragraphBreaks } = textToWords(raw);
-  return {
-    title: null,
-    author: null,
-    words,
-    paragraphBreaks,
-  };
+export function parseTxtBytes(bytes) {
+  const text = decodeText(bytes);
+  const result = buildFromPlainText(text);
+  if (!result.words.length) throw new Error('Файл пустой');
+  return { title: null, author: null, ...result };
 }

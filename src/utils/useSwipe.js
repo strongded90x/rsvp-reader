@@ -2,49 +2,39 @@ import { useRef } from 'react';
 import { PanResponder } from 'react-native';
 
 /**
- * useSwipe — возвращает panHandlers для View.
- * Распознаёт 4 направления: left/right/up/down.
- * Порог: 60px перемещения И скорость > 0.2.
+ * useSwipe — panHandlers для View: тап и свайпы в 4 стороны.
+ * Обработчики читаются из ref, поэтому всегда актуальны (без пересоздания PanResponder).
  */
-export function useSwipe({
-  onSwipeLeft,
-  onSwipeRight,
-  onSwipeUp,
-  onSwipeDown,
-  onTap,
-}) {
+export function useSwipe(handlers) {
+  const ref = useRef(handlers);
+  ref.current = handlers;
+
   const pan = useRef(
     PanResponder.create({
-      // Перехватываем только ощутимые движения — иначе блокируем обычные тапы
-      onMoveShouldSetPanResponder: (_, g) =>
-        Math.abs(g.dx) > 8 || Math.abs(g.dy) > 8,
+      // Берём касание сразу — иначе тап без движения никогда не дойдёт до onTap
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 8 || Math.abs(g.dy) > 8,
+      onPanResponderTerminationRequest: () => false,
       onPanResponderRelease: (_, g) => {
+        const h = ref.current;
         const { dx, dy, vx, vy } = g;
         const absX = Math.abs(dx);
         const absY = Math.abs(dy);
 
-        // Короткий тап без движения → onTap
-        if (absX < 10 && absY < 10) {
-          onTap && onTap();
+        if (absX < 12 && absY < 12) {
+          h.onTap && h.onTap();
           return;
         }
 
-        const THRESHOLD = 60;
-        const VELOCITY = 0.2;
+        const THRESHOLD = 50;
+        const VELOCITY = 0.15;
 
         if (absX > absY) {
-          // горизонтальный свайп
-          if (dx > THRESHOLD && vx > VELOCITY) onSwipeRight && onSwipeRight();
-          else if (dx < -THRESHOLD && vx < -VELOCITY) onSwipeLeft && onSwipeLeft();
-        } else {
-          // вертикальный свайп
-          if (dy > THRESHOLD && vy > VELOCITY) onSwipeDown && onSwipeDown();
-          else if (dy < -THRESHOLD && vy < -VELOCITY) onSwipeUp && onSwipeUp();
-        }
+          if (dx > THRESHOLD || vx > VELOCITY * 3) h.onSwipeRight && h.onSwipeRight();
+          else if (dx < -THRESHOLD || vx < -VELOCITY * 3) h.onSwipeLeft && h.onSwipeLeft();
+        } else if (dy > THRESHOLD || vy > VELOCITY * 3) h.onSwipeDown && h.onSwipeDown();
+        else if (dy < -THRESHOLD || vy < -VELOCITY * 3) h.onSwipeUp && h.onSwipeUp();
       },
-      // Разрешаем компонентам-детям обрабатывать тапы, если сами не двигаемся
-      onStartShouldSetPanResponder: () => false,
-      onStartShouldSetPanResponderCapture: () => false,
     })
   ).current;
 

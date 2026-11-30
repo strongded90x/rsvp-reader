@@ -2,22 +2,25 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const SETTINGS_KEY = '@rsvp:settings';
 
-const defaults = {
-  themeMode: 'system',  // 'system' | 'light' | 'dark'
+export const DEFAULT_SETTINGS = {
+  themeMode: 'system', // 'system' | 'light' | 'dark' | 'sepia'
   wpm: 300,
   fontSize: 48,
+  fontFamily: 'sans', // 'sans' | 'serif' | 'mono'
   showFocusLetter: true,
+  countdown: true, // отсчёт 3-2-1 перед стартом
+  rampUp: true, // плавный разгон после паузы
+  showContext: true, // текст вокруг слова на паузе
 };
 
 export async function loadSettings() {
   try {
     const raw = await AsyncStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...defaults };
-    const parsed = JSON.parse(raw);
-    return { ...defaults, ...parsed };
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
   } catch (e) {
     console.warn('loadSettings failed', e);
-    return { ...defaults };
+    return { ...DEFAULT_SETTINGS };
   }
 }
 

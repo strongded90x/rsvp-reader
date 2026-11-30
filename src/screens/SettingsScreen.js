@@ -1,174 +1,166 @@
-import React, { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Switch,
-  TouchableOpacity,
-} from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 
-import { useThemeMode } from '../theme/ThemeContext';
-import { getStats, formatDuration } from '../storage/stats';
+import { useThemeMode, FONT_FAMILIES } from '../theme/ThemeContext';
+import {
+  getStats,
+  formatDuration,
+  formatNumber,
+  readingStreak,
+  lastDays,
+  dayKey,
+  resetStats,
+} from '../storage/stats';
 import { getFocusIndex } from '../utils/rsvp';
 import { hapticTap } from '../utils/haptics';
+import { confirm } from '../utils/dialogs';
 
 const PRESETS = [
-  { label: 'Медленно',  wpm: 200, hint: 'Начинающий' },
-  { label: 'Комфорт',   wpm: 300, hint: 'Оптимально' },
-  { label: 'Быстро',    wpm: 450, hint: 'Тренировка' },
-  { label: 'Спринт',    wpm: 600, hint: 'Максимум' },
+  { label: 'Медленно', wpm: 200 },
+  { label: 'Комфорт', wpm: 300 },
+  { label: 'Быстро', wpm: 450 },
+  { label: 'Спринт', wpm: 600 },
+];
+
+const THEMES = [
+  { key: 'system', label: 'Авто' },
+  { key: 'light', label: 'Светлая' },
+  { key: 'sepia', label: 'Сепия' },
+  { key: 'dark', label: 'Тёмная' },
 ];
 
 const PREVIEW_WORD = 'литература';
 
 export default function SettingsScreen() {
-  const {
-    colors,
-    themeMode, setThemeMode,
-    wpm, setWpm,
-    fontSize, setFontSize,
-    showFocusLetter, setShowFocusLetter,
-  } = useThemeMode();
+  const { colors, settings, setSetting, wpm, setWpm, fontSize, setFontSize, fontFamily } = useThemeMode();
   const insets = useSafeAreaInsets();
-
   const [stats, setStats] = useState(null);
 
-  useEffect(() => {
-    getStats().then(setStats);
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      getStats().then(setStats);
+    }, [])
+  );
 
-  // Предпросмотр слова с текущими настройками
   const renderPreview = () => {
     const word = PREVIEW_WORD;
-    if (!showFocusLetter) {
-      return (
-        <Text style={[styles.previewWord, { color: colors.text, fontSize }]}>
-          {word}
-        </Text>
-      );
-    }
+    const base = { fontSize, fontFamily, color: colors.text };
+    if (!settings.showFocusLetter) return <Text style={[styles.previewWord, base]}>{word}</Text>;
     const f = getFocusIndex(word);
     return (
-      <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-        <Text style={[styles.previewWord, { color: colors.text, fontSize }]}>
-          {word.slice(0, f)}
-        </Text>
-        <Text style={[styles.previewWord, { color: colors.accent, fontSize, fontWeight: '700' }]}>
-          {word.charAt(f)}
-        </Text>
-        <Text style={[styles.previewWord, { color: colors.text, fontSize }]}>
-          {word.slice(f + 1)}
-        </Text>
-      </View>
+      <Text style={[styles.previewWord, base]}>
+        {word.slice(0, f)}
+        <Text style={{ color: colors.accent, fontWeight: '700' }}>{word.charAt(f)}</Text>
+        {word.slice(f + 1)}
+      </Text>
     );
   };
+
+  const toggle = (key) => (v) => {
+    hapticTap();
+    setSetting(key, v);
+  };
+
+  const today = stats?.daily?.[dayKey()] || { words: 0, ms: 0 };
+  const week = stats ? lastDays(stats.daily, 7) : [];
+  const weekMax = Math.max(1, ...week.map((d) => d.words));
+  const streak = stats ? readingStreak(stats.daily) : 0;
+  const avgWpm =
+    stats && stats.totalReadingTimeMs > 60000
+      ? Math.round(stats.totalWordsRead / (stats.totalReadingTimeMs / 60000))
+      : null;
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={{
-        padding: 16,
-        paddingBottom: 40 + insets.bottom,
-      }}
+      contentContainerStyle={{ padding: 16, paddingBottom: 40 + insets.bottom }}
     >
+      {/* Статистика — сверху, это мотивирует */}
+      {stats && (
+        <Section title="Сегодня" colors={colors}>
+          <View style={styles.bigStats}>
+            <BigStat colors={colors} value={formatNumber(today.words)} label="слов сегодня" />
+            <BigStat colors={colors} value={streak ? `${streak} 🔥` : '0'} label={plural(streak, 'день', 'дня', 'дней') + ' подряд'} />
+            <BigStat colors={colors} value={avgWpm ? String(avgWpm) : '—'} label="средняя скорость" />
+          </View>
+          <View style={styles.weekRow}>
+            {week.map((d) => (
+              <View key={d.key} style={styles.weekCol}>
+                <View style={styles.weekBarWrap}>
+                  <View
+                    style={[
+                      styles.weekBar,
+                      {
+                        height: `${Math.max(d.words ? 6 : 2, (d.words / weekMax) * 100)}%`,
+                        backgroundColor: d.key === dayKey() ? colors.accent : d.words ? colors.text : colors.border,
+                        opacity: d.key === dayKey() || !d.words ? 1 : 0.35,
+                      },
+                    ]}
+                  />
+                </View>
+                <Text style={[styles.weekLabel, { color: colors.textMuted }]}>{d.label}</Text>
+              </View>
+            ))}
+          </View>
+        </Section>
+      )}
+
       {/* Живой предпросмотр */}
-      <View
-        style={[
-          styles.previewBox,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.border,
-          },
-        ]}
-      >
-        {/* якорные линии */}
-        {showFocusLetter && (
+      <View style={[styles.previewBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        {settings.showFocusLetter && (
           <>
-            <View style={[styles.anchor, { top: '25%', backgroundColor: colors.border }]} />
-            <View style={[styles.anchor, { bottom: '25%', backgroundColor: colors.border }]} />
+            <View style={[styles.anchor, { top: '22%', backgroundColor: colors.border }]} />
+            <View style={[styles.anchor, { bottom: '22%', backgroundColor: colors.border }]} />
           </>
         )}
         {renderPreview()}
       </View>
 
-      {/* Тема */}
       <Section title="Тема" colors={colors}>
-        <View style={styles.themeRow}>
-          {['system', 'light', 'dark'].map((mode) => (
-            <TouchableOpacity
-              key={mode}
-              onPress={() => { hapticTap(); setThemeMode(mode); }}
-              style={[
-                styles.themeChip,
-                {
-                  backgroundColor: themeMode === mode ? colors.buttonBg : colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: themeMode === mode ? colors.buttonText : colors.text,
-                  fontWeight: '600',
-                }}
-              >
-                {mode === 'system' ? 'Система' : mode === 'light' ? 'Светлая' : 'Тёмная'}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+        <ChipRow
+          colors={colors}
+          items={THEMES}
+          active={settings.themeMode}
+          onPick={(k) => setSetting('themeMode', k)}
+        />
       </Section>
 
-      {/* WPM: пресеты + слайдер */}
       <Section title="Скорость чтения" colors={colors}>
-        <View style={styles.presetRow}>
+        <View style={styles.chipRow}>
           {PRESETS.map((p) => {
             const active = Math.abs(wpm - p.wpm) < 30;
             return (
               <TouchableOpacity
                 key={p.label}
-                onPress={() => { hapticTap(); setWpm(p.wpm); }}
+                onPress={() => {
+                  hapticTap();
+                  setWpm(p.wpm);
+                }}
                 style={[
-                  styles.presetChip,
+                  styles.chip,
                   {
                     backgroundColor: active ? colors.accentSoft : 'transparent',
                     borderColor: active ? colors.accent : colors.border,
                   },
                 ]}
               >
-                <Text
-                  style={{
-                    color: active ? colors.accent : colors.text,
-                    fontWeight: '600',
-                    fontSize: 13,
-                  }}
-                >
+                <Text style={{ color: active ? colors.accent : colors.text, fontWeight: '600', fontSize: 13 }}>
                   {p.label}
                 </Text>
-                <Text
-                  style={{
-                    color: active ? colors.accent : colors.textMuted,
-                    fontSize: 11,
-                    marginTop: 2,
-                  }}
-                >
+                <Text style={{ color: active ? colors.accent : colors.textMuted, fontSize: 11, marginTop: 2 }}>
                   {p.wpm}
                 </Text>
               </TouchableOpacity>
             );
           })}
         </View>
-        <View style={styles.sliderHeader}>
-          <Text style={[styles.sliderValue, { color: colors.text }]}>
-            {wpm} слов/мин
-          </Text>
-        </View>
+        <Text style={[styles.sliderValue, { color: colors.text }]}>{wpm} слов/мин</Text>
         <Slider
           minimumValue={100}
-          maximumValue={800}
+          maximumValue={1000}
           step={10}
           value={wpm}
           onValueChange={setWpm}
@@ -178,13 +170,8 @@ export default function SettingsScreen() {
         />
       </Section>
 
-      {/* Размер шрифта */}
-      <Section title="Размер слова" colors={colors}>
-        <View style={styles.sliderHeader}>
-          <Text style={[styles.sliderValue, { color: colors.text }]}>
-            {fontSize} px
-          </Text>
-        </View>
+      <Section title="Слово" colors={colors}>
+        <Text style={[styles.sliderValue, { color: colors.text }]}>Размер: {fontSize}</Text>
         <Slider
           minimumValue={28}
           maximumValue={84}
@@ -195,77 +182,137 @@ export default function SettingsScreen() {
           maximumTrackTintColor={colors.border}
           thumbTintColor={colors.accent}
         />
+        <View style={{ height: 12 }} />
+        <ChipRow
+          colors={colors}
+          items={Object.entries(FONT_FAMILIES).map(([key, f]) => ({ key, label: f.label, font: f.family }))}
+          active={settings.fontFamily}
+          onPick={(k) => setSetting('fontFamily', k)}
+        />
       </Section>
 
-      {/* Опорная буква */}
-      <Section title="Опорная буква" colors={colors}>
-        <View style={styles.switchRow}>
-          <View style={{ flex: 1, paddingRight: 16 }}>
-            <Text style={[styles.switchTitle, { color: colors.text }]}>
-              Подсвечивать опорную букву
-            </Text>
-            <Text style={[styles.switchDesc, { color: colors.textMuted }]}>
-              Красная буква — точка, на которой фиксируется взгляд. Это ядро метода RSVP.
-            </Text>
-          </View>
-          <Switch
-            value={showFocusLetter}
-            onValueChange={(v) => { hapticTap(); setShowFocusLetter(v); }}
-            trackColor={{ false: colors.border, true: colors.accent }}
-            thumbColor="#fff"
-          />
-        </View>
+      <Section title="Чтение" colors={colors}>
+        <SwitchRow
+          colors={colors}
+          title="Опорная буква"
+          desc="Красная буква — точка, куда смотрит глаз. Ядро метода RSVP."
+          value={settings.showFocusLetter}
+          onChange={toggle('showFocusLetter')}
+        />
+        <SwitchRow
+          colors={colors}
+          title="Отсчёт 3-2-1"
+          desc="Пауза перед стартом, чтобы взгляд успел занять место."
+          value={settings.countdown}
+          onChange={toggle('countdown')}
+        />
+        <SwitchRow
+          colors={colors}
+          title="Плавный разгон"
+          desc="Первые слова после паузы идут чуть медленнее."
+          value={settings.rampUp}
+          onChange={toggle('rampUp')}
+        />
+        <SwitchRow
+          colors={colors}
+          title="Контекст на паузе"
+          desc="Показывать абзац вокруг слова; тап по слову — перейти к нему."
+          value={settings.showContext}
+          onChange={toggle('showContext')}
+          last
+        />
       </Section>
 
-      {/* Статистика */}
       {stats && (
-        <Section title="Статистика" colors={colors}>
-          <StatRow
-            colors={colors}
-            label="Прочитано слов"
-            value={stats.totalWordsRead.toLocaleString('ru')}
-          />
-          <StatRow
-            colors={colors}
-            label="Время чтения"
-            value={formatDuration(stats.totalReadingTimeMs)}
-          />
-          <StatRow
-            colors={colors}
-            label="Сессий"
-            value={String(stats.sessions)}
-          />
-          {stats.totalReadingTimeMs > 60000 && (
-            <StatRow
-              colors={colors}
-              label="Средняя скорость"
-              value={`${Math.round(
-                stats.totalWordsRead / (stats.totalReadingTimeMs / 60000)
-              )} WPM`}
-            />
-          )}
+        <Section title="За всё время" colors={colors}>
+          <StatRow colors={colors} label="Прочитано слов" value={formatNumber(stats.totalWordsRead)} />
+          <StatRow colors={colors} label="Время чтения" value={formatDuration(stats.totalReadingTimeMs)} />
+          <StatRow colors={colors} label="Книг дочитано" value={String(stats.booksFinished)} />
+          <StatRow colors={colors} label="Сессий" value={String(stats.sessions)} />
+          <TouchableOpacity
+            onPress={() =>
+              confirm('Сбросить статистику?', 'Счётчики и история по дням обнулятся. Книги и прогресс останутся.', 'Сбросить', async () => {
+                await resetStats();
+                setStats(await getStats());
+              })
+            }
+            style={{ paddingTop: 12 }}
+          >
+            <Text style={{ color: colors.danger, fontWeight: '500' }}>Сбросить статистику</Text>
+          </TouchableOpacity>
         </Section>
       )}
 
       <Text style={[styles.about, { color: colors.textMuted }]}>
-        RSVP Reader · открытый проект, вдохновлён rsvpnano.
+        RSVP Reader 1.1 · всё хранится только на устройстве.{'\n'}Вдохновлён rsvpnano.
       </Text>
     </ScrollView>
   );
 }
 
+function plural(n, one, few, many) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
 function Section({ title, colors, children }) {
   return (
-    <View
-      style={[
-        styles.section,
-        { backgroundColor: colors.surface, borderColor: colors.border },
-      ]}
-    >
-      <Text style={[styles.sectionTitle, { color: colors.textMuted }]}>
-        {title.toUpperCase()}
-      </Text>
+    <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <Text style={[styles.sectionTitle, { color: colors.textMuted }]}>{title.toUpperCase()}</Text>
       {children}
+    </View>
+  );
+}
+
+function ChipRow({ colors, items, active, onPick }) {
+  return (
+    <View style={styles.chipRow}>
+      {items.map((it) => {
+        const on = active === it.key;
+        return (
+          <TouchableOpacity
+            key={it.key}
+            onPress={() => {
+              hapticTap();
+              onPick(it.key);
+            }}
+            style={[styles.chip, { backgroundColor: on ? colors.buttonBg : colors.surface, borderColor: colors.border }]}
+          >
+            <Text
+              numberOfLines={1}
+              style={{ color: on ? colors.buttonText : colors.text, fontWeight: '600', fontSize: 13, fontFamily: it.font }}
+            >
+              {it.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+function SwitchRow({ colors, title, desc, value, onChange, last }) {
+  return (
+    <View style={[styles.switchRow, !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }]}>
+      <View style={{ flex: 1, paddingRight: 16 }}>
+        <Text style={[styles.switchTitle, { color: colors.text }]}>{title}</Text>
+        <Text style={[styles.switchDesc, { color: colors.textMuted }]}>{desc}</Text>
+      </View>
+      <Switch value={value} onValueChange={onChange} trackColor={{ false: colors.border, true: colors.accent }} thumbColor="#fff" />
+    </View>
+  );
+}
+
+function BigStat({ colors, value, label }) {
+  return (
+    <View style={styles.bigStat}>
+      <Text style={[styles.bigStatValue, { color: colors.text }]} numberOfLines={1}>
+        {value}
+      </Text>
+      <Text style={[styles.bigStatLabel, { color: colors.textMuted }]}>{label}</Text>
     </View>
   );
 }
@@ -281,72 +328,49 @@ function StatRow({ colors, label, value }) {
 
 const styles = StyleSheet.create({
   previewBox: {
-    height: 140,
+    height: 130,
     borderRadius: 14,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
     position: 'relative',
+    overflow: 'hidden',
   },
-  anchor: {
-    position: 'absolute',
-    left: '20%', right: '20%', height: 1,
-  },
-  previewWord: { fontWeight: '500', letterSpacing: 0.5 },
+  anchor: { position: 'absolute', left: '12%', right: '12%', height: 1 },
+  previewWord: { fontWeight: '500', letterSpacing: 0.3 },
 
-  section: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 16,
-    marginBottom: 14,
-  },
-  sectionTitle: {
-    fontSize: 11,
-    letterSpacing: 1,
-    marginBottom: 12,
-    fontWeight: '700',
-  },
-  themeRow: { flexDirection: 'row' },
-  themeChip: {
+  section: { borderRadius: 14, borderWidth: 1, padding: 16, marginBottom: 14 },
+  sectionTitle: { fontSize: 11, letterSpacing: 1, marginBottom: 12, fontWeight: '700' },
+  chipRow: { flexDirection: 'row', marginBottom: 12, marginHorizontal: -3 },
+  chip: {
     flex: 1,
     paddingVertical: 10,
+    paddingHorizontal: 4,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     marginHorizontal: 3,
   },
+  sliderValue: { fontSize: 15, fontWeight: '700', marginBottom: 4 },
 
-  presetRow: {
-    flexDirection: 'row',
-    marginBottom: 14,
-  },
-  presetChip: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    marginHorizontal: 3,
-  },
-
-  sliderHeader: {
-    marginBottom: 8,
-  },
-  sliderValue: { fontSize: 16, fontWeight: '700' },
-
-  switchRow: { flexDirection: 'row', alignItems: 'center' },
-  switchTitle: { fontSize: 15, fontWeight: '600', marginBottom: 4 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12 },
+  switchTitle: { fontSize: 15, fontWeight: '600', marginBottom: 3 },
   switchDesc: { fontSize: 13, lineHeight: 18 },
 
-  statRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 10,
-  },
+  bigStats: { flexDirection: 'row', marginBottom: 16 },
+  bigStat: { flex: 1 },
+  bigStatValue: { fontSize: 22, fontWeight: '700' },
+  bigStatLabel: { fontSize: 11, marginTop: 2 },
+  weekRow: { flexDirection: 'row', height: 90, alignItems: 'flex-end' },
+  weekCol: { flex: 1, alignItems: 'center', height: '100%' },
+  weekBarWrap: { flex: 1, width: '100%', justifyContent: 'flex-end', alignItems: 'center' },
+  weekBar: { width: '55%', borderRadius: 4 },
+  weekLabel: { fontSize: 11, marginTop: 6 },
+
+  statRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 },
   statLabel: { fontSize: 14 },
   statValue: { fontSize: 15, fontWeight: '600' },
 
-  about: { textAlign: 'center', fontSize: 12, marginTop: 12 },
+  about: { textAlign: 'center', fontSize: 12, marginTop: 12, lineHeight: 18 },
 });
