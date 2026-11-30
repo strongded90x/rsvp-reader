@@ -76,7 +76,7 @@
 #### Установка
 
 ```bash
-git clone https://github.com/<ВАШ-USERNAME>/rsvp-reader.git
+git clone https://github.com/strongded90x/rsvp-reader.git
 cd rsvp-reader
 npm install
 npx expo start
@@ -229,7 +229,7 @@ Inspired by [rsvpnano](https://github.com/ionutdecebal/rsvpnano) — a miniature
 #### Install
 
 ```bash
-git clone https://github.com/<YOUR-USERNAME>/rsvp-reader.git
+git clone https://github.com/strongded90x/rsvp-reader.git
 cd rsvp-reader
 npm install
 npx expo start
