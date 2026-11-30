@@ -107,6 +107,10 @@ cd android && ./gradlew assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
+Release-сборка подписывается постоянным ключом из папки `keystore/` (её нет в git — храните копию в надёжном месте, без неё обновления не встанут поверх). Ключ подключает плагин `plugins/withReleaseSigning.js`; если папки нет, используется отладочная подпись.
+
+> На Windows путь к проекту должен быть коротким (например `C:/Users/<вы>/rsvp-build`), иначе сборка C++ упадёт на ограничении в 260 символов.
+
 #### Сборка для iOS
 
 Требуется Apple Developer аккаунт ($99/год):
