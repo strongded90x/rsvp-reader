@@ -17,3 +17,10 @@ expo-env.d.ts
 
 # Ключ подписи — не публиковать! Хранить копию в надёжном месте.
 /keystore/
+
+# Мини-приложение для браслета: ключи подписи и сборки
+/band/sign/
+/band/node_modules/
+/band/dist/
+/band/build/
+/.temp_band/

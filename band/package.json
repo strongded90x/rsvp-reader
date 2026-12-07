@@ -1,0 +1,15 @@
+{
+  "name": "rsvp-band",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RSVP Reader для Xiaomi Smart Band 10 (Vela JS quick app)",
+  "scripts": {
+    "build": "aiot build --enable-jsc",
+    "build:plain": "aiot build",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@aiot-toolkit/jsc": "^1.0.10",
+    "aiot-toolkit": "2.0.5"
+  }
+}

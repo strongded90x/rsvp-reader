@@ -1,0 +1,88 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>RSVP Band — стенд Band 10</title>
+<style>
+  /* Разметка стенда взята из padel-band (MIT), см. runtime.js */
+  html, body { margin: 0; padding: 0; background: #000; }
+  #screen {
+    position: relative; width: 212px; height: 520px; overflow: hidden;
+    background: #000; font-family: sans-serif;
+    user-select: none; -webkit-user-select: none;
+  }
+  #screen img { -webkit-user-drag: none; }
+  #screen div, #screen span, #screen img {
+    box-sizing: border-box; display: flex; flex-direction: row;
+    flex-shrink: 0; position: relative;
+  }
+  #screen span { display: block; white-space: pre; font-size: 30px; color: #fff; }
+  #bezel {
+    position: absolute; left: 0; top: 0; width: 212px; height: 520px;
+    pointer-events: none; border-radius: 106px;
+    box-shadow: 0 0 0 200px #3a3a3a;
+  }
+  #safe {
+    position: absolute; left: 3px; top: 3px; width: 206px; height: 514px;
+    pointer-events: none; border-radius: 103px; box-sizing: border-box;
+    border: 1px dashed rgba(90, 200, 255, 0.55);
+  }
+  body.clean #safe { display: none; }
+  body.sim { display: flex; gap: 32px; align-items: center; justify-content: center; min-height: 100vh; background: #1e1e1e; font: 14px/1.5 sans-serif; color: #ccc; }
+  body.sim #wrap { position: relative; width: 212px; height: 520px; transform: scale(1.3); transform-origin: center; margin: 90px 40px; }
+  body.sim #notes { display: block; max-width: 300px; position: relative; z-index: 1; }
+  body.sim #bezel { box-shadow: 0 0 0 80px #1e1e1e; }
+  #notes { display: none; }
+  #notes b { color: #fff; }
+  #notes button { margin: 4px 4px 0 0; }
+  #log { font: 11px/1.4 monospace; color: #8f8; max-height: 220px; overflow: auto; background: #111; padding: 6px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <div id="wrap">
+    <div id="screen"></div>
+    <div id="bezel"></div>
+    <div id="safe"></div>
+  </div>
+  <div id="notes">
+    <p><b>RSVP на браслете</b> — собранное мини-приложение в стенде.</p>
+    <p><b>Тап</b> по слову — пуск/пауза. <b>Тяни вверх/вниз</b> — ±10 слов.</p>
+    <p><b>📱 Виртуальный телефон</b> (как RSVP Reader на Android):</p>
+    <button id="b-open">Открыть книгу и читать</button>
+    <button id="b-pause">Пауза с телефона</button>
+    <button id="b-play">Продолжить с телефона</button>
+    <p>Сообщения браслет → телефон:</p>
+    <div id="log"></div>
+    <button onclick="localStorage.clear(); location.reload()">Сбросить сохранённое</button>
+  </div>
+  <script>
+    // Виртуальный телефон: режет текст на куски и отвечает на запросы браслета, как настоящий мост
+    const TEXT = 'Сейчас вы читаете так, как будете читать все книги в этом приложении: по одному слову, в одной и той же точке экрана. Глазам больше не нужно бегать по строкам — и именно поэтому получается быстрее. Обратите внимание на красную букву. Это опорная точка. Смотрите прямо на неё и ни о чём не думайте: мозг сам дочитает слово целиком. Через минуту-другую это станет привычным. Длинные слова вроде «достопримечательность» или «электрификация» уменьшаются, чтобы влезть в узкий экран браслета.'
+    const WORDS = TEXT.split(' ')
+    const BREAKS = [0, 34, 70]
+    const CHUNK = 40
+    let sentIdx = 0
+    const phone = {
+      chunk(from) {
+        const to = Math.min(WORDS.length, from + CHUNK)
+        window.phoneSend({ t: 'chunk', id: 'demo', from, words: WORDS.slice(from, to).join(' '), breaks: BREAKS.filter((b) => b >= from && b < to), last: to >= WORDS.length })
+      },
+      open(idx = 0) {
+        window.phoneSend({ t: 'book', id: 'demo', title: 'Как читать быстрее', total: WORDS.length, from: idx, idx, wpm: 300, play: true })
+        phone.chunk(idx)
+      }
+    }
+    window.phone = phone
+    document.getElementById('b-open').onclick = () => phone.open(0)
+    document.getElementById('b-pause').onclick = () => window.phoneSend({ t: 'pause' })
+    document.getElementById('b-play').onclick = () => window.phoneSend({ t: 'play' })
+    window.addEventListener('band-send', (e) => {
+      const m = e.detail
+      const log = document.getElementById('log')
+      log.textContent = JSON.stringify(m) + '\n' + log.textContent
+      if (m.t === 'need' && m.id === 'demo') setTimeout(() => phone.chunk(m.from), 150)
+    })
+  </script>
+  <script type="module" src="/test/harness/runtime.js"></script>
+</body>
+</html>
