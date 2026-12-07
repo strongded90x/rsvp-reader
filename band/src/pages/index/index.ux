@@ -6,6 +6,11 @@
       <text class="word focus" style="font-size: {{ size }}px;">{{ focus }}</text>
       <text class="word" style="font-size: {{ size }}px;">{{ after }}</text>
     </div>
+    <div class="diag" if="{{ !hasWord }}">
+      <text class="diag-title">RSVP</text>
+      <text class="diag-text">{{ diag1 }}</text>
+      <text class="diag-text">{{ diag2 }}</text>
+    </div>
   </div>
 </template>
 
@@ -34,6 +39,12 @@ var ramp = RAMP
 var piece = 0 // какая часть длинного слова сейчас на экране
 var touch = null
 var needSentFor = -1
+// Диагностика связи: видна на экране, пока нет текста
+var dState = '…'
+var dRx = 0
+var dErr = ''
+var helloTimer = null
+var helloTries = 0
 
 export default {
   private: {
@@ -43,7 +54,9 @@ export default {
     after: '',
     size: 40,
     wpm: 300,
-    playing: false
+    playing: false,
+    diag1: 'связь…',
+    diag2: ''
   },
 
   onInit() {
@@ -62,11 +75,12 @@ export default {
           self.render()
         } catch (e) {}
       },
-      complete: function () { if (!self.closed) self.connect() }
     })
+    this.connect()
   },
 
   onShow() {
+    if (!conn) this.connect()
     this.render()
   },
 
@@ -79,6 +93,8 @@ export default {
     this.closed = true
     this.pause(false)
     this.save()
+    if (helloTimer) clearInterval(helloTimer)
+    helloTimer = null
     if (conn) conn.onopen = conn.onclose = conn.onmessage = null
     conn = null
   },
@@ -90,13 +106,33 @@ export default {
     try {
       conn = interconnect.instance()
     } catch (e) {
+      dState = 'нет interconnect: ' + e
+      self.showDiag()
       return
     }
+    dState = 'создано'
+    self.showDiag()
     conn.onopen = function () {
-      self.send({ t: 'hello', id: buf ? buf.id : null, idx: idx, play: !!(self.playing || self.waiting) })
+      dState = 'открыто'
+      self.showDiag()
+      self.hello()
     }
-    conn.onclose = function () { needSentFor = -1 }
+    conn.onclose = function (d) {
+      needSentFor = -1
+      dState = 'закрыто ' + (d && d.code)
+      self.showDiag()
+    }
+    conn.onerror = function (d) {
+      dState = 'ошибка ' + (d && d.code)
+      self.showDiag()
+    }
     conn.onmessage = function (msg) {
+      dRx++
+      if (helloTimer) {
+        clearInterval(helloTimer)
+        helloTimer = null
+      }
+      self.showDiag()
       var m = null
       try {
         m = typeof msg.data === 'string' ? JSON.parse(msg.data) : msg.data
@@ -107,19 +143,58 @@ export default {
     }
     conn.getReadyState({
       success: function (d) {
-        if (d.status === 1) {
-          self.send({ t: 'hello', id: buf ? buf.id : null, idx: idx, play: !!(self.playing || self.waiting) })
-        }
+        dState = d.status === 1 ? 'подключено' : 'нет связи (' + d.status + ')'
+        self.showDiag()
+        if (d.status === 1) self.hello()
+      },
+      fail: function (d, code) {
+        dState = 'getReadyState ' + code
+        self.showDiag()
       }
     })
+    // Телефон мог не услышать первое hello — повторяем, пока не придёт ответ
+    if (helloTimer) clearInterval(helloTimer)
+    helloTries = 0
+    helloTimer = setInterval(function () {
+      if (++helloTries > 10 || dRx > 0) {
+        clearInterval(helloTimer)
+        helloTimer = null
+        return
+      }
+      self.hello()
+    }, 3000)
+  },
+
+  hello() {
+    this.send({ t: 'hello', id: buf ? buf.id : null, idx: idx, play: !!(this.playing || this.waiting) })
+  },
+
+  showDiag() {
+    this.diag1 = 'связь: ' + dState
+    this.diag2 = 'получено ' + dRx + (dErr ? ' · ош. ' + dErr : '')
   },
 
   send(obj) {
     if (!conn) return
     try {
       if (buf && buf.sid) obj.sid = buf.sid
-      conn.send({ data: JSON.stringify(obj), fail: function () {} })
-    } catch (e) {}
+      // data — объект: так в официальном демо Xiaomi; строку браслет молча не отправляет
+      conn.send({
+        data: obj,
+        success: function () {
+          if (dErr) {
+            dErr = ''
+          }
+        },
+        fail: function (res, code) {
+          dErr = String(code || (res && res.code) || '?')
+          console.warn('rsvp send fail ' + JSON.stringify(res) + ' ' + code)
+        }
+      })
+    } catch (e) {
+      dErr = 'исключение'
+    }
+    this.showDiag()
   },
 
   onPhone(m) {
@@ -400,5 +475,25 @@ function pointOf(evt) {
 
 .focus {
   color: #ff5a5a;
+}
+
+.diag {
+  width: 212px;
+  flex-direction: column;
+  align-items: center;
+}
+
+.diag-title {
+  font-size: 28px;
+  color: #ff5a5a;
+  font-weight: bold;
+  margin-bottom: 10px;
+}
+
+.diag-text {
+  width: 190px;
+  font-size: 16px;
+  color: #9a9a97;
+  text-align: center;
 }
 </style>

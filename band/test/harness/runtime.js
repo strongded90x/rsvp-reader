@@ -52,7 +52,7 @@ const systemModules = {
         window.__conn = {
           getReadyState(o) { setTimeout(() => o && o.success && o.success({ status: 1 }), 0) },
           send(o) {
-            const message = JSON.parse(o.data)
+            const message = typeof o.data === 'string' ? JSON.parse(o.data) : o.data
             window.__sent.push(message)
             window.dispatchEvent(new CustomEvent('band-send', { detail: message }))
             o.success && setTimeout(o.success, 0)

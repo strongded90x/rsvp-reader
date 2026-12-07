@@ -1,8 +1,8 @@
 {
   "package": "com.umidjon.rsvpreader",
   "name": "RSVP",
-  "versionName": "1.1.0",
-  "versionCode": 2,
+  "versionName": "1.1.2",
+  "versionCode": 4,
   "minPlatformVersion": 1000,
   "icon": "/common/logo.png",
   "deviceTypeList": ["watch"],

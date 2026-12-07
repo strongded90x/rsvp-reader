@@ -106,8 +106,13 @@ export function createBandReader(api, book, content, snapshot, onPosition, onSpe
 
   function receive({ nodeId: source, data }) {
     if (closed || source !== nodeId) return;
+    console.log('[band] recv ' + String(data).slice(0, 160));
     let m;
-    try { m = JSON.parse(data); } catch { return; }
+    try { m = typeof data === 'string' ? JSON.parse(data) : data; } catch { return; }
+    // На случай, если Mi Fitness завернёт объект ещё раз
+    if (m && typeof m.data === 'string' && !m.t) {
+      try { m = JSON.parse(m.data); } catch { return; }
+    }
     if (!m || typeof m !== 'object') return;
     const validIndex = Number.isInteger(m.idx) && m.idx >= 0 && m.idx < content.words.length;
     if (m.t === 'hello') {
