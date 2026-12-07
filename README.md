@@ -49,6 +49,11 @@
 - 📖 **Форматы:** TXT, EPUB, FB2, FB2.ZIP, PDF (с текстовым слоем) — всё разбирается на чистом JS, без нативных модулей
 - 🔤 **Кодировки:** UTF-8, UTF-16, windows-1251, KOI8-R — старые русские TXT/FB2 открываются без «кракозябр»
 - 📋 **Вставка текста** — статья, письмо, конспект прямо из буфера обмена
+- 🔗 **Статьи по ссылке** — вставьте адрес страницы: приложение скачает её и вытащит основной текст (как «режим чтения»), прямые ссылки на PDF/EPUB/FB2 тоже работают
+- 🖼 **Обложки** из EPUB и FB2, для остальных — цветная плашка с инициалами
+- 🔠 **По 1–3 слова за раз** — фразы не перескакивают через конец предложения
+- 🏋 **Тренировка скорости:** каждую минуту чтения +10 слов/мин
+- 🎯 **Цель на день** с прогрессом прямо в библиотеке
 - 📲 **«Открыть с помощью…»** — книги из Telegram или файлового менеджера открываются сразу в читалке
 - ⚡ **RSVP-чтение:** опорная буква всегда в одной точке экрана, засечки на якорных линиях, длинные слова ужимаются
 - 🎯 **Умный тайминг:** длинные слова, цифры, запятые, конец предложения и абзаца — каждому своя пауза
@@ -139,6 +144,7 @@ rsvp-reader/
     │   ├── bytes.js             # base64, UTF-8/16, cp1251, KOI8-R без Buffer/TextDecoder
     │   ├── markup.js            # Потоковый разбор HTML/XML без DOM
     │   ├── txt.js · epub.js · fb2.js
+    │   ├── html.js              # Страница → текст статьи («режим чтения»)
     │   └── pdf.js               # PDF → текст на чистом JS (Flate, ToUnicode, закладки)
     ├── storage/
     │   ├── library.js           # Книги, кэш разбора, прогресс
@@ -146,6 +152,7 @@ rsvp-reader/
     │   ├── fileStore.web.js     # То же для браузера (IndexedDB)
     │   ├── settings.js          # Настройки
     │   └── stats.js             # Статистика по дням, серия, график
+    ├── components/BookCover.js  # Обложка или цветная плашка
     ├── content/welcome.js       # Встроенная книга-инструкция
     ├── theme/ThemeContext.js    # Светлая / сепия / тёмная тема, шрифты
     └── utils/                   # Тайминг RSVP, жесты, тактильный отклик, диалоги
@@ -207,6 +214,8 @@ Inspired by [rsvpnano](https://github.com/ionutdecebal/rsvpnano) — a miniature
 - 📖 **Formats:** TXT, EPUB, FB2, FB2.ZIP, PDF (with a text layer) — all parsed in pure JS
 - 🔤 **Encodings:** UTF-8, UTF-16, windows-1251, KOI8-R
 - 📋 **Paste text** from the clipboard; 📲 **"Open with…"** from Telegram or any file manager
+- 🔗 **Articles by URL** with reader-mode extraction; 🖼 **covers** from EPUB/FB2
+- 🔠 **1–3 words per flash**, 🏋 **speed trainer** (+10 WPM per minute), 🎯 **daily goal**
 - ⚡ **RSVP reading** with the focus letter pinned to one spot, anchor ticks, auto-shrinking long words
 - 🎯 **Smart timing** for long words, numbers, punctuation and paragraph ends; 🚀 smooth ramp-up after pause
 - 👀 **Context on pause** — the surrounding paragraph, tap any word to jump there

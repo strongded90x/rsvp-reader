@@ -165,13 +165,13 @@ export default function LibraryScreen({ navigation }) {
     }
     const big = (asset.size || 0) > 8 * 1024 * 1024;
     runImport(big ? 'Большой файл, это займёт время…' : 'Импортируем книгу…', () =>
-      importBookFromUri(asset.uri, asset.name)
+      importBookFromUri(asset.uri, asset.name, { onStage: big ? undefined : setBusy })
     );
   };
 
   const openUrl = async (raw) => {
     setUrlOpen(false);
-    const book = await runImport('Загружаем страницу…', () => importBookFromUrl(raw));
+    const book = await runImport('Загружаем страницу…', () => importBookFromUrl(raw, { onStage: setBusy }));
     if (book) {
       setUrlText('');
       openBook(book);
@@ -200,7 +200,10 @@ export default function LibraryScreen({ navigation }) {
     }
   };
 
-  const lastBook = lastBookId ? books.find((b) => b.id === lastBookId) : null;
+  const lastBook =
+    (lastBookId && books.find((b) => b.id === lastBookId)) ||
+    books.filter((b) => b.lastOpenedAt).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0] ||
+    null;
   const q = query.trim().toLowerCase();
   const visible = q
     ? books.filter((b) => `${b.title} ${b.author}`.toLowerCase().includes(q))

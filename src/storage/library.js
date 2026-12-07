@@ -133,36 +133,59 @@ async function finalizeImport({ id, path, size, name, format, parsed, sourceUrl 
  * Импорт файла по URI (из пикера или «Открыть с помощью»).
  * name может быть пустым — тогда формат угадываем по содержимому.
  */
-export async function importBookFromUri(uri, name, { sourceUrl } = {}) {
+export async function importBookFromUri(uri, name, { sourceUrl, onStage } = {}) {
+  const stage = stageLogger(onStage);
   const id = newId();
+  stage('Копируем файл…');
   const { path, size } = await importFile(uri, `${id}_${safeName(name || 'book')}`);
   try {
+    stage('Читаем файл…');
     const bytes = await readBytes(path);
     const format = detectFormat(name) || (await sniffFormat(bytes));
     if (!format) {
       throw new Error('Не удалось распознать формат. Поддерживаются TXT, EPUB, FB2, FB2.ZIP, PDF и HTML.');
     }
+    stage('Разбираем текст…');
     const parsed = await parseBookBytes(bytes, format, sourceUrl);
-    return await finalizeImport({ id, path, size, name, format, parsed, sourceUrl });
+    stage('Сохраняем…');
+    const book = await finalizeImport({ id, path, size, name, format, parsed, sourceUrl });
+    stage(null);
+    return book;
   } catch (e) {
     await removeFile(path);
     throw e;
   }
 }
 
+/** Сообщает этап импорта в интерфейс и пишет в лог, сколько занял предыдущий. */
+function stageLogger(onStage) {
+  let last = Date.now();
+  let prev = 'start';
+  return (label) => {
+    const now = Date.now();
+    console.log(`[import] ${prev} ${now - last}ms`);
+    last = now;
+    prev = label || 'done';
+    if (label) onStage?.(label);
+  };
+}
+
 /** Статья или файл по ссылке: страница → текст статьи, PDF/EPUB/FB2 — как обычная книга. */
-export async function importBookFromUrl(rawUrl) {
+export async function importBookFromUrl(rawUrl, { onStage } = {}) {
   let url = (rawUrl || '').trim();
   if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
   if (!/^https?:\/\/[^\s/]+\.[^\s/]+/i.test(url)) throw new Error('Это не похоже на ссылку');
+  onStage?.('Скачиваем страницу…');
+  const t0 = Date.now();
   const { uri } = await downloadToCache(url);
+  console.log(`[import] download ${Date.now() - t0}ms`);
   try {
     let name = '';
     try {
       name = decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || '');
     } catch {}
     if (!detectFormat(name)) name = '';
-    return await importBookFromUri(uri, name, { sourceUrl: url });
+    return await importBookFromUri(uri, name, { sourceUrl: url, onStage });
   } finally {
     if (!/^blob:/.test(uri)) await removeFile(uri);
     else URL.revokeObjectURL?.(uri);

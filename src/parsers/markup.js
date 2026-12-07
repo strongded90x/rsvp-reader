@@ -54,8 +54,16 @@ export function walkMarkup(src, { onOpen, onClose, onText }) {
   }
 }
 
+// Компиляция RegExp на телефоне (Hermes) дорогая — держим по одному на имя атрибута
+const ATTR_RE = new Map();
+
 export function getAttr(attrs, name) {
-  const re = new RegExp(`(?:^|\\s)(?:[\\w-]+:)?${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  if (!attrs || attrs.indexOf(name) < 0) return null;
+  let re = ATTR_RE.get(name);
+  if (!re) {
+    re = new RegExp(`(?:^|\\s)(?:[\\w-]+:)?${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+    ATTR_RE.set(name, re);
+  }
   const m = attrs.match(re);
   if (!m) return null;
   return decodeEntities(m[2] ?? m[3] ?? m[4] ?? '');
