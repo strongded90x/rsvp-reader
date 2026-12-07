@@ -26,3 +26,6 @@ expo-env.d.ts
 /.temp_band/
 
 /modules/band-bridge/android/libs/
+
+# Локальный контекст для Claude Code (устройства, пути)
+CLAUDE.local.md
