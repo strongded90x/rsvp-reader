@@ -248,14 +248,22 @@ export default function SettingsScreen() {
           value={settings.rampUp}
           onChange={toggle('rampUp')}
         />
-        <SwitchRow
-          colors={colors}
-          title="Контекст на паузе"
-          desc="Показывать абзац вокруг слова; тап по слову — перейти к нему."
-          value={settings.showContext}
-          onChange={toggle('showContext')}
-          last
-        />
+        <View style={{ paddingTop: 12 }}>
+          <Text style={[styles.switchTitle, { color: colors.text }]}>Текст вокруг слова</Text>
+          <Text style={[styles.switchDesc, { color: colors.textMuted, marginBottom: 10 }]}>
+            Абзац, в котором вы сейчас, с подсветкой текущего слова. На паузе тап по слову — перейти к нему.
+          </Text>
+          <ChipRow
+            colors={colors}
+            items={[
+              { key: 'off', label: 'Скрыт' },
+              { key: 'pause', label: 'На паузе' },
+              { key: 'always', label: 'Всегда' },
+            ]}
+            active={settings.contextMode || (settings.showContext === false ? 'off' : 'pause')}
+            onPick={(k) => setSetting('contextMode', k)}
+          />
+        </View>
       </Section>
 
       {stats && (
@@ -279,7 +287,7 @@ export default function SettingsScreen() {
       )}
 
       <Text style={[styles.about, { color: colors.textMuted }]}>
-        RSVP Reader 1.2 · всё хранится только на устройстве.{'\n'}Вдохновлён rsvpnano.
+        RSVP Reader 1.2.1 · всё хранится только на устройстве.{'\n'}Вдохновлён rsvpnano.
       </Text>
     </ScrollView>
   );

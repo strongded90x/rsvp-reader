@@ -45,10 +45,21 @@ const PIVOT = 0.4; // где по ширине стоит опорная бук�
 const CHAR_W = 0.6; // средняя ширина символа в долях кегля — для подгонки длинных слов
 const NBSP = String.fromCharCode(160);
 
+// Примерная ширина буквы в долях кегля — чтобы опорная буква не стояла в «окошке» с щелями
+const NARROW = /[ijlrtfI1!.,:;'|гіїrfjlt()\[\]-]/;
+const WIDE = /[mwMWшщжмюыфШЩЖМЮЫФДЦ@%]/;
+function charWidth(ch) {
+  if (NARROW.test(ch)) return 0.42;
+  if (WIDE.test(ch)) return 0.82;
+  return /[A-ZА-ЯЁ0-9]/.test(ch) ? 0.68 : 0.58;
+}
+
 export default function ReaderScreen({ route, navigation }) {
   const { book } = route.params;
-  const { colors, settings, setWpm, fontFamily } = useThemeMode();
-  const { wpm, fontSize, showFocusLetter, countdown: useCountdown, rampUp, showContext } = settings;
+  const { colors, settings, setWpm, fontFamily, setSetting } = useThemeMode();
+  const { wpm, fontSize, showFocusLetter, countdown: useCountdown, rampUp } = settings;
+  // Текст вокруг слова: 'off' — скрыт, 'pause' — только на паузе, 'always' — и во время чтения
+  const contextMode = settings.contextMode || (settings.showContext === false ? 'off' : 'pause');
   const chunkSize = settings.chunkSize || 1;
   const trainer = !!settings.trainer;
   const dailyGoal = settings.dailyGoal || 0;
@@ -522,16 +533,73 @@ export default function ReaderScreen({ route, navigation }) {
 
       {toast && <Toast key={toast.key} text={toast.text} colors={colors} onDone={() => setToast(null)} />}
 
-      {/* Низ: на паузе — контекст, во время чтения — тоже зона тапа */}
+      {/* Низ: текст вокруг слова (на паузе или всегда) либо зона тапа */}
       <View style={styles.lower}>
-        {paused && !finished && showContext ? (
-          <ContextView content={content} idx={idx} hlEnd={phraseEnd} colors={colors} onPick={(i) => { hapticTap(); jumpTo(i); }} />
+        {!finished && (contextMode === 'always' || (contextMode === 'pause' && paused)) ? (
+          <>
+            <View style={{ flex: 1 }}>
+              <ContextView
+                content={content}
+                idx={idx}
+                hlEnd={phraseEnd}
+                colors={colors}
+                live={!paused}
+                onPick={(i) => {
+                  hapticTap();
+                  jumpTo(i);
+                }}
+              />
+              {/* Во время чтения текст не трогаем пальцем — тап по нему просто ставит паузу */}
+              {!paused && <View style={StyleSheet.absoluteFill} {...swipeHandlers} />}
+            </View>
+            <View style={styles.contextBar}>
+              <TouchableOpacity
+                onPress={() => {
+                  hapticTap();
+                  setSetting('contextMode', 'off');
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityLabel="Скрыть текст"
+              >
+                <Text style={[styles.contextToggleText, { color: colors.textMuted }]}>Скрыть текст ▾</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  hapticTap();
+                  setSetting('contextMode', contextMode === 'always' ? 'pause' : 'always');
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityLabel="Показывать текст во время чтения"
+              >
+                <Text
+                  style={[
+                    styles.contextToggleText,
+                    { color: contextMode === 'always' ? colors.accent : colors.textMuted },
+                  ]}
+                >
+                  {contextMode === 'always' ? '☑' : '☐'} И во время чтения
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </>
         ) : (
           <View style={styles.lowerTap} {...swipeHandlers}>
             {paused && (
               <Text style={[styles.hint, { color: colors.textMuted }]}>
                 {finished ? 'Тап — читать сначала' : 'Тап — старт · свайпы ←→ ±10 слов · ↑↓ абзацы'}
               </Text>
+            )}
+            {paused && !finished && contextMode === 'off' && (
+              <TouchableOpacity
+                onPress={() => {
+                  hapticTap();
+                  setSetting('contextMode', 'pause');
+                }}
+                style={[styles.contextShowBtn, { borderColor: colors.border, backgroundColor: colors.surface }]}
+                accessibilityLabel="Показать текст"
+              >
+                <Text style={[styles.contextToggleText, { color: colors.text }]}>Показать текст ▴</Text>
+              </TouchableOpacity>
             )}
           </View>
         )}
@@ -628,7 +696,7 @@ function RsvpWord({ word, focusIndex, fontSize, fontFamily, colors, showFocus, w
   if (before.length) size = Math.min(size, leftSpace / (before.length * CHAR_W));
   if (after.length) size = Math.min(size, rightSpace / (after.length * CHAR_W));
   size = Math.max(16, Math.floor(size));
-  const focusBox = size * 0.72;
+  const focusBox = size * charWidth(focus);
 
   return (
     <View style={[styles.orpRow, { width }]} pointerEvents="none">
@@ -701,54 +769,132 @@ function FinishCard({ colors, total }) {
   );
 }
 
-/** Текст вокруг текущего слова. Тап по слову — перейти к нему. */
-function ContextView({ content, idx, hlEnd, colors, onPick }) {
-  const range = useMemo(() => {
-    const arr = content.breaksArr;
-    const k = lastLE(arr, idx);
-    let start = k >= 0 ? arr[k] : 0;
-    // Если слово в самом начале абзаца — покажем и хвост предыдущего
-    if (idx - start < 12 && k > 0) start = Math.max(arr[k - 1], idx - 60);
-    start = Math.max(start, idx - 120);
-    let end = Math.min(content.words.length, idx + 140);
-    // Заканчиваем на границе абзаца, если она близко
-    const nextBreak = arr[lastLE(arr, idx) + 1];
-    if (nextBreak && nextBreak > idx + 40 && nextBreak < end) end = nextBreak;
-    return [start, end];
-  }, [content, idx]);
+/**
+ * Текст вокруг текущего слова.
+ * На паузе — каждое слово можно тапнуть и перейти к нему.
+ * Во время чтения — облегчённая отрисовка (три куска текста вместо сотен),
+ * а сам кусок текста меняется только при переходе в другой абзац, чтобы не дёргался.
+ */
+const CONTEXT_MAX = 320;
+
+function contextRange(content, idx) {
+  const arr = content.breaksArr;
+  const k = lastLE(arr, idx);
+  const pStart = k >= 0 ? arr[k] : 0;
+  let start = pStart;
+  // Слово в самом начале абзаца — покажем и хвост предыдущего
+  if (idx - pStart < 12 && k > 0) start = Math.max(arr[k - 1], pStart - 60);
+  // Очень длинный абзац — режем окнами, чтобы не рисовать тысячи слов
+  if (idx - start > CONTEXT_MAX - 60) start = idx - 40;
+  let end = Math.min(content.words.length, start + CONTEXT_MAX);
+  const next = arr[k + 1];
+  if (next && next > idx + 30 && next < end) {
+    // Захватываем следующий абзац целиком, если он короткий
+    const after = arr[k + 2] ?? content.words.length;
+    end = after - start < CONTEXT_MAX ? after : next;
+  }
+  return [start, Math.max(end, Math.min(content.words.length, idx + 1))];
+}
+
+function ContextView({ content, idx, hlEnd, colors, onPick, live }) {
+  const rangeRef = useRef(null);
+  let range = rangeRef.current;
+  // Пересчитываем окно только когда текущее слово из него вышло (или в начале)
+  if (!range || idx < range[0] || idx >= range[1] - 5 || !live) {
+    range = contextRange(content, idx);
+    rangeRef.current = range;
+  }
+  const [from, to] = range;
+  const hl = Math.min(hlEnd || idx + 1, to);
 
   const scrollRef = useRef(null);
-  const parts = [];
-  for (let i = range[0]; i < range[1]; i++) {
-    if (i > range[0]) parts.push(content.breaks.has(i) ? '\n\n' : ' ');
-    const current = i >= idx && i < (hlEnd || idx + 1);
-    parts.push(
-      <Text
-        key={i}
-        onPress={() => onPick(i)}
-        style={
-          current
-            ? { backgroundColor: colors.accentSoft, color: colors.accent, fontWeight: '700' }
-            : undefined
-        }
-      >
-        {content.words[i]}
+  const heightRef = useRef(0);
+  const viewHRef = useRef(0);
+  // Доля текста до текущего слова: по символам, пустая строка между абзацами ≈ 40 символов
+  const ratio = useMemo(() => {
+    let before = 0;
+    let total = 0;
+    for (let i = from; i < to; i++) {
+      const w = content.words[i].length + 1 + (i > from && content.breaks.has(i) ? 40 : 0);
+      if (i < idx) before += w;
+      total += w;
+    }
+    return before / Math.max(1, total);
+  }, [content, from, to, idx]);
+  const scrollToCurrent = useCallback(
+    (h) => {
+      // Держим текущее слово примерно на трети высоты окна
+      const viewH = viewHRef.current || 300;
+      const y = Math.max(0, h * ratio - viewH / 3);
+      scrollRef.current?.scrollTo({ y, animated: live });
+    },
+    [ratio, live]
+  );
+  useEffect(() => {
+    if (heightRef.current) scrollToCurrent(heightRef.current);
+  }, [scrollToCurrent]);
+
+  const words = content.words;
+  const join = (a, b) => {
+    let out = '';
+    for (let i = a; i < b; i++) {
+      if (i > a) out += content.breaks.has(i) ? '\n\n' : ' ';
+      out += words[i];
+    }
+    return out;
+  };
+
+  let body;
+  if (live) {
+    const sepBefore = idx > from ? (content.breaks.has(idx) ? '\n\n' : ' ') : '';
+    const sepAfter = hl < to ? (content.breaks.has(hl) ? '\n\n' : ' ') : '';
+    body = (
+      <Text style={[styles.contextText, { color: colors.textMuted }]}>
+        {join(from, idx)}
+        {sepBefore}
+        <Text style={{ backgroundColor: colors.accentSoft, color: colors.accent, fontWeight: '700' }}>
+          {join(idx, hl)}
+        </Text>
+        {sepAfter}
+        {join(hl, to)}
       </Text>
     );
+  } else {
+    const parts = [];
+    for (let i = from; i < to; i++) {
+      if (i > from) parts.push(content.breaks.has(i) ? '\n\n' : ' ');
+      const current = i >= idx && i < hl;
+      parts.push(
+        <Text
+          key={i}
+          onPress={() => onPick(i)}
+          style={current ? { backgroundColor: colors.accentSoft, color: colors.accent, fontWeight: '700' } : undefined}
+        >
+          {words[i]}
+        </Text>
+      );
+    }
+    body = <Text style={[styles.contextText, { color: colors.textMuted }]}>{parts}</Text>;
   }
 
   return (
-    <View style={[styles.contextBox, { borderColor: colors.border, backgroundColor: colors.surface }]}>
+    <View
+      style={[styles.contextBox, { borderColor: colors.border, backgroundColor: colors.surface }]}
+      onLayout={(e) => {
+        viewHRef.current = e.nativeEvent.layout.height;
+        if (heightRef.current) scrollToCurrent(heightRef.current);
+      }}
+    >
       <ScrollView
         ref={scrollRef}
+        scrollEnabled={!live}
         contentContainerStyle={{ padding: 14 }}
         onContentSizeChange={(w, h) => {
-          // Держим текущее слово примерно в первой трети
-          const ratio = (idx - range[0]) / Math.max(1, range[1] - range[0]);
-          scrollRef.current?.scrollTo({ y: Math.max(0, h * ratio - 60), animated: false });
+          heightRef.current = h;
+          scrollToCurrent(h);
         }}
       >
-        <Text style={[styles.contextText, { color: colors.textMuted }]}>{parts}</Text>
+        {body}
       </ScrollView>
     </View>
   );
@@ -907,6 +1053,9 @@ const styles = StyleSheet.create({
   lower: { flex: 1, paddingHorizontal: 16, paddingBottom: 12 },
   lowerTap: { flex: 1, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 12 },
   hint: { fontSize: 12, textAlign: 'center' },
+  contextBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 6, paddingTop: 10 },
+  contextShowBtn: { marginTop: 16, paddingVertical: 8, paddingHorizontal: 16, borderRadius: 18, borderWidth: 1 },
+  contextToggleText: { fontSize: 13, fontWeight: '600' },
   contextBox: { flex: 1, borderWidth: 1, borderRadius: 14, overflow: 'hidden' },
   contextText: { fontSize: 16, lineHeight: 25 },
   controls: { paddingHorizontal: 16 },

@@ -2,7 +2,7 @@
   "expo": {
     "name": "RSVP Reader",
     "slug": "rsvp-reader",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
@@ -34,7 +34,7 @@
     },
     "android": {
       "package": "com.umidjon.rsvpreader",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B0B0B"
