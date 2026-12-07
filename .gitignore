@@ -24,3 +24,5 @@ expo-env.d.ts
 /band/dist/
 /band/build/
 /.temp_band/
+
+/modules/band-bridge/android/libs/

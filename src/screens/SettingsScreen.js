@@ -16,6 +16,8 @@ import {
 } from '../storage/stats';
 import { getFocusIndex } from '../utils/rsvp';
 import { hapticTap } from '../utils/haptics';
+import bandAPI from '../band/native';
+import { inspectBand } from '../band/bridge';
 import { confirm } from '../utils/dialogs';
 
 const PRESETS = [
@@ -45,11 +47,22 @@ const PREVIEW_WORD = 'литература';
 export default function SettingsScreen() {
   const { colors, settings, setSetting, wpm, setWpm, fontSize, setFontSize, fontFamily } = useThemeMode();
   const insets = useSafeAreaInsets();
+  const [bandStatus, setBandStatus] = useState('');
+  const [checkingBand, setCheckingBand] = useState(false);
+  async function checkBand(request) {
+    setCheckingBand(true);
+    try {
+      const status = await inspectBand(bandAPI, request);
+      setBandStatus(status.message);
+    } catch (error) { setBandStatus(error.message); }
+    finally { setCheckingBand(false); }
+  }
   const [stats, setStats] = useState(null);
 
   useFocusEffect(
     useCallback(() => {
       getStats().then(setStats);
+      if (bandAPI) checkBand(false);
     }, [])
   );
 
@@ -135,6 +148,19 @@ export default function SettingsScreen() {
         )}
         {renderPreview()}
       </View>
+
+      {bandAPI && <Section title="Браслет Xiaomi" colors={colors}>
+        <SwitchRow colors={colors} title="Читать и на браслете"
+          desc="При старте книги откроется RSVP на браслете."
+          value={!!settings.bandEnabled} onChange={value => {
+            setSetting('bandEnabled', value);
+            if (value) checkBand(true);
+          }} />
+        <Text style={[styles.switchDesc, { color: colors.textMuted }]}>{bandStatus}</Text>
+        <TouchableOpacity disabled={checkingBand} onPress={() => checkBand(true)} style={{ paddingVertical: 10 }}>
+          <Text style={{ color: colors.accent }}>{checkingBand ? 'Проверяем…' : 'Проверить связь'}</Text>
+        </TouchableOpacity>
+      </Section>}
 
       <Section title="Тема" colors={colors}>
         <ChipRow
@@ -287,7 +313,7 @@ export default function SettingsScreen() {
       )}
 
       <Text style={[styles.about, { color: colors.textMuted }]}>
-        RSVP Reader 1.2.1 · всё хранится только на устройстве.{'\n'}Вдохновлён rsvpnano.
+        RSVP Reader 1.3.0 · всё хранится только на устройстве.{'\n'}Вдохновлён rsvpnano.
       </Text>
     </ScrollView>
   );

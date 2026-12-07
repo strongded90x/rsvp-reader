@@ -36,6 +36,8 @@ import {
   dayKey,
 } from '../storage/stats';
 import { getFocusIndex, lastLE, chunkEnd, phraseFocusIndex, phraseDuration } from '../utils/rsvp';
+import bandAPI from '../band/native';
+import { createBandReader } from '../band/bridge';
 import { useSwipe } from '../utils/useSwipe';
 import { hapticTap, hapticBump, hapticSuccess } from '../utils/haptics';
 
@@ -75,6 +77,8 @@ export default function ReaderScreen({ route, navigation }) {
   const [tocOpen, setTocOpen] = useState(false);
   const [stageWidth, setStageWidth] = useState(0);
 
+  const bandRef = useRef(null);
+  const [bandActive, setBandActive] = useState(false);
   const contentRef = useRef(null);
   const idxRef = useRef(0);
   const modeRef = useRef('idle');
@@ -199,7 +203,7 @@ export default function ReaderScreen({ route, navigation }) {
   const flushActive = () => {
     if (activeSinceRef.current) {
       pendingMsRef.current += Date.now() - activeSinceRef.current;
-      activeSinceRef.current = modeRef.current === 'playing' ? Date.now() : 0;
+      activeSinceRef.current = ['playing', 'band'].includes(modeRef.current) ? Date.now() : 0;
     }
   };
 
@@ -238,6 +242,7 @@ export default function ReaderScreen({ route, navigation }) {
   };
 
   const pause = useCallback(() => {
+    bandRef.current?.pause();
     const wasPlaying = modeRef.current === 'playing';
     clearTimers();
     if (wasPlaying) flushActive();
@@ -295,7 +300,53 @@ export default function ReaderScreen({ route, navigation }) {
     }, ms);
   }, [finish]);
 
+  useEffect(() => {
+    if (!content || !settings.bandEnabled || !bandAPI) return;
+    const reader = createBandReader(bandAPI, book, content,
+      () => ({ idx: idxRef.current, wpm: wpmRef.current }),
+      (next, running, end) => {
+        const delta = next - idxRef.current;
+        if (modeRef.current === 'band' && delta > 0) {
+          pendingWordsRef.current += delta;
+          sessionWordsRef.current += delta;
+        }
+        clearTimers();
+        idxRef.current = next;
+        setIdx(next);
+        if (!running) flushActive();
+        activeSinceRef.current = running ? (activeSinceRef.current || Date.now()) : 0;
+        setBandActive(true);
+        setModeBoth(running ? 'band' : 'idle');
+        setFinished(end);
+        if (end) {
+          saveProgress({ finished: true });
+          flushStats(wasFinishedRef.current ? {} : { booksFinished: 1 });
+          wasFinishedRef.current = true;
+          hapticSuccess();
+        } else saveProgress();
+      }, value => setSetting('wpm', value), message => {
+        setBandActive(false);
+        flushActive();
+        activeSinceRef.current = 0;
+        setModeBoth('idle');
+        showToast(message);
+      });
+    bandRef.current = reader;
+    return () => {
+      reader.close();
+      bandRef.current = null;
+    };
+  }, [book, content, settings.bandEnabled, saveProgress, flushStats, showToast, setSetting]);
+
+  useEffect(() => { bandRef.current?.speed(wpm); }, [wpm]);
+
   const beginPlayback = useCallback(() => {
+    if (bandRef.current) {
+      setCount(0);
+      setModeBoth('connecting');
+      bandRef.current.start();
+      return;
+    }
     setModeBoth('playing');
     setCount(0);
     activeSinceRef.current = Date.now();
@@ -310,6 +361,7 @@ export default function ReaderScreen({ route, navigation }) {
       // Дочитали — начинаем заново
       idxRef.current = 0;
       setIdx(0);
+      bandRef.current?.seek(0, false);
       setFinished(false);
     }
     clearTimers();
@@ -369,7 +421,7 @@ export default function ReaderScreen({ route, navigation }) {
     } catch {}
   };
   useEffect(() => {
-    setAwake(mode !== 'idle');
+    setAwake(mode === 'playing' || mode === 'countdown');
   }, [mode]);
   useEffect(() => () => setAwake(false), []);
 
@@ -377,7 +429,7 @@ export default function ReaderScreen({ route, navigation }) {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {
-        pause();
+        if (!bandRef.current || modeRef.current === 'countdown') pause();
         saveProgress();
         flushStats();
       }
@@ -391,11 +443,13 @@ export default function ReaderScreen({ route, navigation }) {
       const data = contentRef.current;
       if (!data) return;
       const wasPlaying = modeRef.current === 'playing';
-      if (!keepPlaying || !wasPlaying) pause();
+      const bandPlaying = modeRef.current === 'band';
+      if (!keepPlaying || !(wasPlaying || bandPlaying)) pause();
       const next = Math.max(0, Math.min(data.words.length - 1, Math.round(target)));
       idxRef.current = next;
       setIdx(next);
       setFinished(false);
+      bandRef.current?.seek(next, keepPlaying && bandPlaying);
       if (keepPlaying && wasPlaying) {
         clearTimers();
         rampRef.current = rampUpRef.current ? Math.floor(RAMP_WORDS / 2) : RAMP_WORDS;
@@ -443,7 +497,7 @@ export default function ReaderScreen({ route, navigation }) {
 
   // --- Производные данные ---
   const total = content?.words.length || 0;
-  const phraseEnd = content ? chunkEnd(content.words, content.breaks, idx, chunkSize) : idx + 1;
+  const phraseEnd = content ? chunkEnd(content.words, content.breaks, idx, bandActive ? 1 : chunkSize) : idx + 1;
   const currentWord = content ? content.words.slice(idx, phraseEnd).join(' ') : '';
   const chapterIdx = useMemo(() => {
     if (!content?.chapters.length) return -1;
@@ -492,7 +546,7 @@ export default function ReaderScreen({ route, navigation }) {
 
       <View style={styles.topBar}>
         <Text style={[styles.topText, { color: colors.textMuted }]} numberOfLines={1}>
-          {percent.toFixed(percent < 10 ? 1 : 0)}%{chapter ? `  ·  ${chapter.title}` : ''}
+          {bandActive ? '⌚ ' : ''}{percent.toFixed(percent < 10 ? 1 : 0)}%{chapter ? `  ·  ${chapter.title}` : ''}
         </Text>
         <Text style={[styles.topText, { color: colors.textMuted }]}>
           {trainer ? '↑ ' : ''}≈ {formatDuration(remaining)}

@@ -32,6 +32,7 @@ const systemModules = {
         const v = localStorage.getItem('st:' + o.key)
         o.success && o.success(v === null ? o.default : v)
         window.__storageGets++
+        if (o.complete) o.complete()
       }, 0)
     },
     set(o) {
@@ -51,8 +52,9 @@ const systemModules = {
         window.__conn = {
           getReadyState(o) { setTimeout(() => o && o.success && o.success({ status: 1 }), 0) },
           send(o) {
-            window.__sent.push(o.data)
-            window.dispatchEvent(new CustomEvent('band-send', { detail: o.data }))
+            const message = JSON.parse(o.data)
+            window.__sent.push(message)
+            window.dispatchEvent(new CustomEvent('band-send', { detail: message }))
             o.success && setTimeout(o.success, 0)
           },
           diagnosis(o) { o && o.success && o.success({ status: 0 }) }
@@ -125,7 +127,9 @@ function styleTableToCss(table) {
         })
         .join(' ')
       const body = Object.entries(decls)
-        .map(([k, v]) => kebab(k) + ':' + v)
+        .map(([k, v]) => k === 'transform'
+          ? 'transform:' + Object.entries(JSON.parse(v)).map(([op, arg]) => op + '(' + arg + ')').join(' ')
+          : kebab(k) + ':' + v)
         .join(';')
       return '#screen ' + sel + '{' + body + '}'
     })
@@ -471,7 +475,7 @@ function simulator(screen, vm) {
     const dy = e.clientY - down.y
     down = null
     if (dx > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-      vm.onBackPress()
+      if (vm.onBackPress) vm.onBackPress()
       if (window.__terminated) closed()
     }
   }, true)

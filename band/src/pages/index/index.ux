@@ -1,39 +1,11 @@
 <template>
-  <div class="page">
-    <!-- Шапка: книга и прогресс -->
-    <div class="head">
-      <text class="title">{{ title }}</text>
-      <text class="meta">{{ meta }}</text>
+  <div id="stage" class="page"
+       ontouchstart="touchStart" ontouchmove="touchMove" ontouchend="touchEnd" ontouchcancel="touchCancel">
+    <div class="row" if="{{ hasWord }}">
+      <text class="word" style="font-size: {{ size }}px;">{{ before }}</text>
+      <text class="word focus" style="font-size: {{ size }}px;">{{ focus }}</text>
+      <text class="word" style="font-size: {{ size }}px;">{{ after }}</text>
     </div>
-
-    <!-- Сцена: слово с опорной буквой. Тап — пуск/пауза, свайп вверх/вниз — ±10 слов -->
-    <div id="stage" class="stage"
-         ontouchstart="touchStart" ontouchmove="touchMove" ontouchend="touchEnd" ontouchcancel="touchCancel">
-      <div class="line line-top"></div>
-      <div class="tick tick-top"></div>
-      <div class="row" if="{{ hasWord }}">
-        <div class="left" style="width: {{ leftW }}px;">
-          <text class="word" style="font-size: {{ size }}px;">{{ before }}</text>
-        </div>
-        <text class="word focus" style="font-size: {{ size }}px; width: {{ focusW }}px;">{{ focus }}</text>
-        <text class="word" style="font-size: {{ size }}px;">{{ after }}</text>
-      </div>
-      <div class="empty" if="{{ !hasWord }}">
-        <text class="empty-text">{{ emptyText }}</text>
-        <text class="empty-text">{{ emptyText2 }}</text>
-      </div>
-      <div class="tick tick-bottom"></div>
-      <div class="line line-bottom"></div>
-      <text class="state">{{ stateText }}</text>
-    </div>
-
-    <!-- Скорость -->
-    <div class="speed">
-      <text class="btn" onclick="slower">−</text>
-      <text class="wpm">{{ wpm }}</text>
-      <text class="btn" onclick="faster">+</text>
-    </div>
-    <text class="link">{{ linkText }}</text>
   </div>
 </template>
 
@@ -43,14 +15,10 @@ import interconnect from '@system.interconnect'
 import vibrator from '@system.vibrator'
 import brightness from '@system.brightness'
 import {
-  layoutWord, wordPieces, wordDuration, newBuffer, addChunk, trimBuffer, wordAt, bufferEnd
+  displayWord, layoutWord, wordPieces, wordDuration, newBuffer, addChunk, trimBuffer, wordAt, bufferEnd
 } from '../../common/rsvp'
 
 var STORE_KEY = 'rsvp-band-state'
-var SCREEN_W = 212
-var PIVOT = 85 // ≈ 40% ширины — там же, где на телефоне
-var MAX_SIZE = 40
-var MIN_SIZE = 20
 var NEED_AHEAD = 80 // когда до конца буфера меньше — просим у телефона продолжение
 var POS_EVERY_MS = 4000
 var RAMP = 5
@@ -69,29 +37,23 @@ var needSentFor = -1
 
 export default {
   private: {
-    title: 'RSVP Reader',
-    meta: '',
     hasWord: false,
     before: '',
     focus: '',
     after: '',
-    size: MAX_SIZE,
-    leftW: 0,
-    focusW: 20,
-    emptyText: 'Откройте книгу',
-    emptyText2: 'на телефоне',
-    stateText: '',
+    size: 40,
     wpm: 300,
-    playing: false,
-    linkText: ''
+    playing: false
   },
 
   onInit() {
     var self = this
+    buf = null
+    idx = piece = 0
     storage.get({
       key: STORE_KEY,
       success: function (data) {
-        if (!data) return
+        if (!data || self.closed) return
         try {
           var s = JSON.parse(data)
           buf = s.buf
@@ -99,9 +61,9 @@ export default {
           self.wpm = s.wpm || 300
           self.render()
         } catch (e) {}
-      }
+      },
+      complete: function () { if (!self.closed) self.connect() }
     })
-    this.connect()
   },
 
   onShow() {
@@ -109,13 +71,16 @@ export default {
   },
 
   onHide() {
-    this.pause(true)
+    this.pause(false)
     this.save()
   },
 
   onDestroy() {
-    this.pause(true)
+    this.closed = true
+    this.pause(false)
     this.save()
+    if (conn) conn.onopen = conn.onclose = conn.onmessage = null
+    conn = null
   },
 
   // --- связь с телефоном ------------------------------------------------------
@@ -125,19 +90,12 @@ export default {
     try {
       conn = interconnect.instance()
     } catch (e) {
-      self.linkText = 'нет связи с телефоном'
       return
     }
     conn.onopen = function () {
-      self.linkText = '● телефон'
-      self.send({ t: 'hello', id: buf ? buf.id : null, idx: idx })
+      self.send({ t: 'hello', id: buf ? buf.id : null, idx: idx, play: !!(self.playing || self.waiting) })
     }
-    conn.onclose = function () {
-      self.linkText = '○ без телефона'
-    }
-    conn.onerror = function () {
-      self.linkText = '○ без телефона'
-    }
+    conn.onclose = function () { needSentFor = -1 }
     conn.onmessage = function (msg) {
       var m = null
       try {
@@ -150,9 +108,8 @@ export default {
     conn.getReadyState({
       success: function (d) {
         if (d.status === 1) {
-          self.linkText = '● телефон'
-          self.send({ t: 'hello', id: buf ? buf.id : null, idx: idx })
-        } else self.linkText = '○ без телефона'
+          self.send({ t: 'hello', id: buf ? buf.id : null, idx: idx, play: !!(self.playing || self.waiting) })
+        }
       }
     })
   },
@@ -160,15 +117,19 @@ export default {
   send(obj) {
     if (!conn) return
     try {
-      conn.send({ data: obj, fail: function () {} })
+      if (buf && buf.sid) obj.sid = buf.sid
+      conn.send({ data: JSON.stringify(obj), fail: function () {} })
     } catch (e) {}
   },
 
   onPhone(m) {
+    if (m.t !== 'book' && m.sid && (!buf || m.sid !== buf.sid)) return
     if (m.t === 'book') {
       // Новая книга или новая позиция: начинаем буфер заново
       this.stop()
+      this.waiting = false
       buf = newBuffer(m)
+      buf.sid = m.sid
       idx = m.idx || 0
       piece = 0
       if (m.wpm) this.wpm = m.wpm
@@ -176,52 +137,57 @@ export default {
       this.autoplay = !!m.play
       this.render()
     } else if (m.t === 'chunk') {
-      var wasEmpty = !buf || bufferEnd(buf) <= idx
+      var wasEmpty = !wordAt(buf, idx)
       if (addChunk(buf, m)) {
         if (wasEmpty) this.render()
-        if (this.waiting && wordAt(buf, idx)) {
+        this.save()
+        if (this.waiting && wordAt(buf, idx + 1)) {
+          idx++
           this.waiting = false
-          this.play(true)
+          this.play()
         }
         if (this.autoplay && wordAt(buf, idx)) {
           this.autoplay = false
-          this.play(true)
-        }
+          this.play()
+        } else if (wasEmpty && !this.playing) this.reportPosition()
       }
     } else if (m.t === 'play') {
       if (typeof m.idx === 'number') idx = m.idx
-      this.play(true)
+      if (!wordAt(buf, idx)) this.autoplay = true
+      else this.play()
     } else if (m.t === 'pause') {
       this.pause(true)
       if (typeof m.idx === 'number') {
         idx = m.idx
         this.render()
       }
+      this.reportPosition()
     } else if (m.t === 'wpm' && m.v) {
       this.wpm = m.v
+      this.save()
     }
   },
 
   // --- чтение ------------------------------------------------------------------
 
-  play(fromPhone) {
+  play() {
     if (!buf || !wordAt(buf, idx)) return
     if (this.playing) return
+    this.render()
     this.playing = true
     this.waiting = false
     ramp = 0
-    this.stateText = ''
     this.keepOn(true)
     this.step()
     this.startPos()
-    if (!fromPhone) this.send({ t: 'play', id: buf.id, idx: idx })
+    this.reportPosition()
   },
 
   pause(fromPhone) {
-    var was = this.playing
+    var was = this.playing || this.waiting || this.autoplay
+    this.waiting = this.autoplay = false
     this.stop()
     if (was) {
-      this.stateText = 'пауза'
       this.save()
       if (!fromPhone && buf) this.send({ t: 'pause', id: buf.id, idx: idx })
     }
@@ -243,15 +209,15 @@ export default {
       // Текст ещё не пришёл: ждём продолжение с телефона и сами продолжим
       self.stop()
       self.waiting = true
-      self.stateText = 'ждём текст…'
       self.requestMore(true)
       return
     }
-    var parts = wordPieces(w, SCREEN_W, PIVOT, MIN_SIZE)
+    var parts = wordPieces(displayWord(w))
     if (piece >= parts.length) piece = 0
     var ms = wordDuration(w, self.wpm, !!buf.breaks[idx + 1])
     // Длинное слово по частям: делим его время на части, но не меньше базового
     if (parts.length > 1) ms = Math.max(Math.round(ms / parts.length), Math.round(60000 / self.wpm))
+    if (!displayWord(w)) ms = 0
     if (ramp < RAMP) {
       ms = ms * (1 + (RAMP - ramp) * 0.12)
       ramp++
@@ -265,8 +231,14 @@ export default {
         return
       }
       piece = 0
-      if (buf.complete && idx + 1 >= bufferEnd(buf)) {
-        self.finish()
+      if (idx + 1 >= bufferEnd(buf)) {
+        if (buf.complete) self.finish()
+        else {
+          self.stop()
+          self.waiting = true
+          self.save()
+          self.requestMore(true)
+        }
         return
       }
       idx++
@@ -278,7 +250,6 @@ export default {
 
   finish() {
     this.stop()
-    this.stateText = 'конец книги 🎉'
     try { vibrator.vibrate({ mode: 'long' }) } catch (e) {}
     this.save()
     if (buf) this.send({ t: 'pos', id: buf.id, idx: idx, play: false, end: true })
@@ -294,48 +265,42 @@ export default {
     trimBuffer(buf, idx, 60)
   },
 
+  reportPosition() {
+    if (buf) this.send({ t: 'pos', id: buf.id, idx: idx, play: this.playing })
+  },
+
   startPos() {
     var self = this
     if (posTimer) clearInterval(posTimer)
     posTimer = setInterval(function () {
-      if (buf) self.send({ t: 'pos', id: buf.id, idx: idx, play: self.playing })
+      self.reportPosition()
       self.save()
     }, POS_EVERY_MS)
   },
 
   jump(delta) {
-    if (!buf) return
+    if (!buf || !buf.words.length) return
+    this.waiting = false
     var target = Math.max(buf.base, Math.min(bufferEnd(buf) - 1, idx + delta))
     idx = target
     piece = 0
     ramp = Math.floor(RAMP / 2)
     this.render()
-    if (!this.playing) this.send({ t: 'pos', id: buf.id, idx: idx, play: false })
+    this.reportPosition()
+    this.save()
   },
 
   render() {
     var w = wordAt(buf, idx)
-    if (!w) {
-      this.hasWord = false
-      this.emptyText = buf ? 'Загружаем' : 'Откройте книгу'
-      this.emptyText2 = buf ? 'текст…' : 'на телефоне'
-    } else {
-      var parts = wordPieces(w, SCREEN_W, PIVOT, MIN_SIZE)
-      var l = layoutWord(parts[Math.min(piece, parts.length - 1)], SCREEN_W, PIVOT, MAX_SIZE, MIN_SIZE)
-      this.before = l.before
-      this.focus = l.focus
-      this.after = l.after
-      this.size = l.size
-      this.leftW = l.leftW
-      this.focusW = l.focusW
-      this.hasWord = true
-    }
-    if (buf) {
-      this.title = buf.title || 'RSVP Reader'
-      var pct = buf.total ? Math.min(100, Math.floor(((idx + 1) / buf.total) * 100)) : 0
-      this.meta = pct + '%'
-    }
-    if (!this.playing && w && !this.stateText) this.stateText = 'тап — читать'
+    var word = displayWord(w)
+    this.hasWord = !!word
+    if (!word) return
+    var parts = wordPieces(word)
+    var layout = layoutWord(parts[Math.min(piece, parts.length - 1)])
+    this.before = layout.before
+    this.focus = layout.focus
+    this.after = layout.after
+    this.size = layout.size
   },
 
   save() {
@@ -379,8 +344,12 @@ export default {
     var held = Date.now() - touch.t
     touch = null
     if (Math.abs(dx) <= TAP_SLOP && Math.abs(dy) <= TAP_SLOP && held < 500) {
-      if (this.playing) this.pause(false)
-      else this.play(false)
+      if (this.playing || this.waiting || this.autoplay) this.pause(false)
+      else this.play()
+      return
+    }
+    if (Math.abs(dx) >= SWIPE_MIN && Math.abs(dx) > Math.abs(dy)) {
+      this.setWpm(this.wpm + (dx > 0 ? 25 : -25))
       return
     }
     if (Math.abs(dy) >= SWIPE_MIN && Math.abs(dy) > Math.abs(dx)) {
@@ -390,17 +359,9 @@ export default {
     }
   },
 
-  slower() {
-    this.setWpm(this.wpm - 25)
-  },
-
-  faster() {
-    this.setWpm(this.wpm + 25)
-  },
-
   setWpm(v) {
     this.wpm = Math.max(100, Math.min(1000, v))
-    this.send({ t: 'wpm', v: this.wpm })
+    if (buf) this.send({ t: 'wpm', id: buf.id, v: this.wpm })
     this.save()
   }
 }
@@ -416,65 +377,19 @@ function pointOf(evt) {
 .page {
   width: 212px;
   height: 520px;
-  flex-direction: column;
   align-items: center;
+  justify-content: center;
   background-color: #000000;
 }
 
-.head {
-  width: 212px;
-  height: 96px;
-  padding-top: 46px;
-  flex-direction: column;
-  align-items: center;
-}
-
-.title {
-  width: 170px;
-  font-size: 18px;
-  color: #9a9a97;
-  text-align: center;
-  lines: 1;
-  text-overflow: ellipsis;
-}
-
-.meta {
-  font-size: 16px;
-  color: #ff5a5a;
-  margin-top: 4px;
-}
-
-.stage {
-  width: 212px;
-  height: 250px;
-  flex-direction: column;
-  justify-content: center;
-}
-
-.line {
-  width: 180px;
-  height: 1px;
-  margin-left: 16px;
-  background-color: #2a2a2a;
-}
-
-.tick {
-  width: 2px;
-  height: 10px;
-  margin-left: 84px;
-  background-color: #ff5a5a;
-}
-
 .row {
-  width: 212px;
-  height: 70px;
+  width: 520px;
+  height: 160px;
+  flex-shrink: 0;
   flex-direction: row;
   align-items: center;
-}
-
-.left {
-  flex-direction: row;
-  justify-content: flex-end;
+  justify-content: center;
+  transform: rotate(90deg);
 }
 
 .word {
@@ -485,59 +400,5 @@ function pointOf(evt) {
 
 .focus {
   color: #ff5a5a;
-  text-align: center;
-}
-
-.empty {
-  width: 212px;
-  height: 70px;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-}
-
-.empty-text {
-  font-size: 20px;
-  color: #9a9a97;
-  text-align: center;
-}
-
-.state {
-  width: 212px;
-  margin-top: 18px;
-  font-size: 16px;
-  color: #6a6a67;
-  text-align: center;
-}
-
-.speed {
-  width: 212px;
-  height: 70px;
-  flex-direction: row;
-  justify-content: center;
-  align-items: center;
-}
-
-.btn {
-  width: 56px;
-  height: 56px;
-  border-radius: 28px;
-  background-color: #1e1e1e;
-  color: #f2f2ef;
-  font-size: 30px;
-  text-align: center;
-}
-
-.wpm {
-  width: 70px;
-  font-size: 22px;
-  color: #f2f2ef;
-  text-align: center;
-}
-
-.link {
-  margin-top: 6px;
-  font-size: 14px;
-  color: #6a6a67;
 }
 </style>

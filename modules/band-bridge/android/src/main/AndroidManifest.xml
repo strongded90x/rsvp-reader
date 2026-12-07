@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <queries>
+    <package android:name="com.xiaomi.wearable" />
+    <package android:name="com.mi.health" />
+  </queries>
+</manifest>

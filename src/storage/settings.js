@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const SETTINGS_KEY = '@rsvp:settings';
 
 export const DEFAULT_SETTINGS = {
+  bandEnabled: false,
   themeMode: 'system', // 'system' | 'light' | 'dark' | 'sepia'
   wpm: 300,
   fontSize: 48,

@@ -49,60 +49,42 @@ export function textWidth(s, size) {
   return w * size
 }
 
-/**
- * Раскладка слова: опорная буква стоит в точке pivot, части слева и справа.
- * Если слово не влезает — уменьшаем кегль.
- */
-export function layoutWord(word, screenW, pivot, maxSize, minSize) {
-  var f = focusIndex(word)
-  var before = word.slice(0, f)
-  var focus = word.charAt(f) || ' '
-  var after = word.slice(f + 1)
-  var size = maxSize
-  var pad = 10
-  var fits = false
-  for (; size >= minSize; size -= 2) {
-    var fw = charWidth(focus) * size
-    var lw = textWidth(before, size)
-    var rw = textWidth(after, size)
-    if (pivot - fw / 2 - lw >= pad && pivot + fw / 2 + rw <= screenW - pad) {
-      fits = true
-      break
-    }
-  }
-  if (size < minSize) size = minSize
-  var focusW = Math.ceil(charWidth(focus) * size) + 2
-  return {
-    before: before,
-    focus: focus,
-    after: after,
-    size: size,
-    leftW: Math.max(0, Math.round(pivot - focusW / 2)),
-    focusW: focusW,
-    fits: fits
-  }
+// Длина строки учитывает скругления капсулы и метрики жирного шрифта.
+var LINE_WIDTH = 440
+var MIN_SIZE = 18
+var MAX_SIZE = 108
+
+export function displayWord(token) {
+  return token.replace(/^[«»„“”"'‘’‚()\[\]{}.,!?;:…*_—–-]+|[«»„“”"'‘’‚()\[\]{}.,!?;:…*_—–-]+$/g, '')
 }
 
-/**
- * Слово, которое не влезает даже мелким кеглем, показываем по частям:
- * «достопри-», «мечатель-», «ность». Номер слова при этом не меняется.
- */
-export function wordPieces(word, screenW, pivot, minSize) {
-  if (layoutWord(word, screenW, pivot, minSize, minSize).fits) return [word]
-  for (var parts = 2; parts <= 6; parts++) {
-    var n = Math.ceil(word.length / parts)
-    var pieces = []
-    for (var i = 0; i < word.length; i += n) {
-      var piece = word.slice(i, i + n)
-      pieces.push(i + n < word.length ? piece + '-' : piece)
+export function layoutWord(word) {
+  var size = Math.min(MAX_SIZE, Math.floor(LINE_WIDTH / Math.max(1, textWidth(word, 1))))
+  var f = focusIndex(word)
+  return { before: word.slice(0, f), focus: word.charAt(f), after: word.slice(f + 1), size: size }
+}
+
+// На минимальном кегле очень длинный токен читается последовательными частями.
+// Исходная позиция и буквы сохраняются, служебный дефис не добавляется.
+export function wordPieces(word) {
+  if (textWidth(word, MIN_SIZE) <= LINE_WIDTH) return [word]
+  var parts = []
+  var part = ''
+  var width = 0
+  for (var i = 0; i < word.length; i++) {
+    var ch = word.charAt(i)
+    if (/[\uD800-\uDBFF]/.test(ch) && i + 1 < word.length) ch += word.charAt(++i)
+    var advance = textWidth(ch, MIN_SIZE)
+    if (width + advance > LINE_WIDTH && part) {
+      parts.push(part)
+      part = ''
+      width = 0
     }
-    var ok = true
-    for (var k = 0; k < pieces.length; k++) {
-      if (!layoutWord(pieces[k], screenW, pivot, minSize, minSize).fits) ok = false
-    }
-    if (ok) return pieces
+    part += ch
+    width += advance
   }
-  return [word]
+  parts.push(part)
+  return parts
 }
 
 /**

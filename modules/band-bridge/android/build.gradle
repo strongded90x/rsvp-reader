@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.bandbridge'
+version = '1.0.0'
+
+android {
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  namespace 'expo.modules.bandbridge'
+  if (!file('libs/xms-wearable.jar').exists()) {
+    sourceSets.main.java.setSrcDirs(['src/noSdk/java'])
+  }
+}
+
+dependencies {
+  implementation fileTree(dir: 'libs', include: ['xms-wearable.jar'])
+}
