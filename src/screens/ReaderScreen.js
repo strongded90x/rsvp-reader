@@ -539,6 +539,7 @@ export default function ReaderScreen({ route, navigation }) {
           <>
             <View style={{ flex: 1 }}>
               <ContextView
+                key={paused ? 'paused' : 'live'}
                 content={content}
                 idx={idx}
                 hlEnd={phraseEnd}
