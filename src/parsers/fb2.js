@@ -93,7 +93,25 @@ export function parseFb2Text(xml) {
     if (last && last.index === c.index) last.title = `${last.title}. ${c.title}`.slice(0, 120);
     else chapters.push(c);
   }
-  return { title, author, ...result, chapters };
+  return { title, author, ...result, chapters, cover: readFb2Cover(xml, titleInfo) };
+}
+
+/** <coverpage><image l:href="#cover.jpg"/></coverpage> → <binary id="cover.jpg">base64</binary> */
+function readFb2Cover(xml, titleInfo) {
+  try {
+    const coverpage = firstMatch(titleInfo, /<coverpage>([\s\S]*?)<\/coverpage>/i);
+    const href = coverpage.match(/href\s*=\s*["']#?([^"']+)["']/i)?.[1];
+    if (!href) return null;
+    const esc = href.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const bin = xml.match(new RegExp(`<binary\\b([^>]*\\bid\\s*=\\s*["']${esc}["'][^>]*)>([\\s\\S]*?)</binary>`, 'i'));
+    if (!bin) return null;
+    const mime = (bin[1].match(/content-type\s*=\s*["']([^"']+)["']/i)?.[1] || 'image/jpeg').toLowerCase();
+    const base64 = bin[2].replace(/\s+/g, '');
+    if (!base64 || base64.length > 4 * 1024 * 1024) return null;
+    return { mime, base64 };
+  } catch {
+    return null;
+  }
 }
 
 export function parseFb2Bytes(bytes) {

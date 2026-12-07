@@ -21,13 +21,23 @@ import {
   getLibrary,
   importBookFromUri,
   importBookFromText,
+  importBookFromUrl,
   ensureWelcomeBook,
   deleteBook,
   renameBook,
   getProgress,
 } from '../storage/library';
-import { getLastBookId, estimateRemainingMs, formatDuration, formatNumber } from '../storage/stats';
-import { SUPPORTED_LABEL, formatLabel } from '../parsers';
+import {
+  getLastBookId,
+  estimateRemainingMs,
+  formatDuration,
+  formatNumber,
+  getStats,
+  dayKey,
+  readingStreak,
+} from '../storage/stats';
+import BookCover from '../components/BookCover';
+import { SUPPORTED_LABEL } from '../parsers';
 import { WELCOME_TITLE, WELCOME_AUTHOR, WELCOME_TEXT } from '../content/welcome';
 import { hapticTap, hapticBump, hapticSuccess } from '../utils/haptics';
 import { notify, confirm } from '../utils/dialogs';
@@ -36,7 +46,7 @@ import { notify, confirm } from '../utils/dialogs';
 const handledUris = new Set();
 
 export default function LibraryScreen({ navigation }) {
-  const { colors, wpm } = useThemeMode();
+  const { colors, wpm, settings } = useThemeMode();
   const insets = useSafeAreaInsets();
 
   const [books, setBooks] = useState([]);
@@ -49,6 +59,9 @@ export default function LibraryScreen({ navigation }) {
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteTitle, setPasteTitle] = useState('');
   const [pasteText, setPasteText] = useState('');
+  const [urlOpen, setUrlOpen] = useState(false);
+  const [urlText, setUrlText] = useState('');
+  const [today, setToday] = useState({ words: 0, streak: 0 });
   const [menuBook, setMenuBook] = useState(null);
   const [renameBookId, setRenameBookId] = useState(null);
   const [renameText, setRenameText] = useState('');
@@ -60,6 +73,8 @@ export default function LibraryScreen({ navigation }) {
     for (const b of lib) map[b.id] = await getProgress(b.id);
     setProgressMap(map);
     setLastBookIdState(await getLastBookId());
+    const st = await getStats();
+    setToday({ words: st.daily?.[dayKey()]?.words || 0, streak: readingStreak(st.daily || {}) });
   }, []);
 
   useFocusEffect(
@@ -154,8 +169,24 @@ export default function LibraryScreen({ navigation }) {
     );
   };
 
+  const openUrl = async (raw) => {
+    setUrlOpen(false);
+    const book = await runImport('Загружаем страницу…', () => importBookFromUrl(raw));
+    if (book) {
+      setUrlText('');
+      openBook(book);
+    }
+  };
+
   const savePasted = async () => {
     const text = pasteText.trim();
+    // Вставили ссылку — значит, хотят статью
+    if (/^(https?:\/\/)?[\w-]+(\.[\w-]+)+\S*$/i.test(text) && /^https?:|^www\./i.test(text)) {
+      setPasteOpen(false);
+      setPasteText('');
+      openUrl(text);
+      return;
+    }
     if (text.split(/\s+/).length < 3) {
       notify('Слишком мало текста', 'Вставьте хотя бы пару предложений.');
       return;
@@ -189,8 +220,8 @@ export default function LibraryScreen({ navigation }) {
       <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <TouchableOpacity style={styles.cardContent} onPress={() => openBook(item)} activeOpacity={0.7}>
           <View style={styles.cardRow}>
-            <View style={[styles.badge, { backgroundColor: colors.accentSoft }]}>
-              <Text style={[styles.badgeText, { color: colors.accent }]}>{formatLabel(item.format)}</Text>
+            <View style={styles.coverWrap}>
+              <BookCover book={item} />
             </View>
             <View style={styles.cardBody}>
               <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
@@ -229,9 +260,34 @@ export default function LibraryScreen({ navigation }) {
     );
   };
 
+  const goal = settings.dailyGoal || 0;
   const renderHeader = () => (
     <View>
-      {lastBook && !q && (() => {
+      {goal > 0 && !q && (
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={() => navigation.navigate('Settings')}
+          style={[styles.goalCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+        >
+          <View style={styles.goalRow}>
+            <Text style={[styles.goalText, { color: colors.text }]}>
+              {today.words >= goal ? '🎯 Цель на сегодня выполнена' : 'Сегодня'}
+            </Text>
+            <Text style={[styles.goalNums, { color: colors.textMuted }]}>
+              {formatNumber(today.words)} / {formatNumber(goal)} слов{today.streak ? `  ·  🔥 ${today.streak}` : ''}
+            </Text>
+          </View>
+          <View style={[styles.progressBg, { backgroundColor: colors.border, marginTop: 8 }]}>
+            <View
+              style={[
+                styles.progressFg,
+                { width: `${Math.min(100, (today.words / goal) * 100)}%`, backgroundColor: colors.accent },
+              ]}
+            />
+          </View>
+        </TouchableOpacity>
+      )}
+      {lastBook && !q && books.length > 1 && (() => {
         const { percent, left, finished } = bookStats(lastBook);
         return (
           <TouchableOpacity
@@ -338,6 +394,15 @@ export default function LibraryScreen({ navigation }) {
         <MenuItem colors={colors} label="📄  Файл с устройства" hint={SUPPORTED_LABEL} onPress={pickFile} />
         <MenuItem
           colors={colors}
+          label="🔗  Статья по ссылке"
+          hint="Вставьте адрес страницы — текст статьи загрузится сам"
+          onPress={() => {
+            setAddOpen(false);
+            setUrlOpen(true);
+          }}
+        />
+        <MenuItem
+          colors={colors}
           label="📋  Вставить текст"
           hint="Статья, письмо, конспект — что угодно"
           onPress={() => {
@@ -393,6 +458,41 @@ export default function LibraryScreen({ navigation }) {
           </>
         )}
       </Sheet>
+
+      {/* Статья по ссылке */}
+      <Modal visible={urlOpen} transparent animationType="fade" onRequestClose={() => setUrlOpen(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.centerBg}>
+          <View style={[styles.dialog, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.dialogTitle, { color: colors.text }]}>Статья по ссылке</Text>
+            <TextInput
+              value={urlText}
+              onChangeText={setUrlText}
+              placeholder="https://…"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              autoFocus
+              onSubmitEditing={() => urlText.trim() && openUrl(urlText)}
+              style={[styles.input, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]}
+            />
+            <Text style={{ color: colors.textMuted, fontSize: 12, marginBottom: 12, lineHeight: 17 }}>
+              Подойдут статьи, блоги, новости, Википедия, а также прямые ссылки на PDF, EPUB и FB2.
+            </Text>
+            <View style={styles.dialogRow}>
+              <TouchableOpacity onPress={() => setUrlOpen(false)} style={[styles.dialogBtn, { borderColor: colors.border }]}>
+                <Text style={{ color: colors.text, fontWeight: '600' }}>Отмена</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => urlText.trim() && openUrl(urlText)}
+                style={[styles.dialogBtn, { backgroundColor: colors.buttonBg, borderColor: colors.buttonBg }]}
+              >
+                <Text style={{ color: colors.buttonText, fontWeight: '600' }}>Загрузить</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Вставка текста */}
       <Modal visible={pasteOpen} transparent animationType="fade" onRequestClose={() => setPasteOpen(false)}>
@@ -517,8 +617,11 @@ const styles = StyleSheet.create({
   card: { borderRadius: 14, borderWidth: 1, padding: 14, marginBottom: 12, flexDirection: 'row', alignItems: 'center' },
   cardContent: { flex: 1 },
   cardRow: { flexDirection: 'row', alignItems: 'center' },
-  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, marginRight: 12, minWidth: 46, alignItems: 'center' },
-  badgeText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.5 },
+  coverWrap: { marginRight: 12 },
+  goalCard: { borderRadius: 14, borderWidth: 1, padding: 14, marginBottom: 12 },
+  goalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  goalText: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  goalNums: { fontSize: 12 },
   cardBody: { flex: 1 },
   title: { fontSize: 16, fontWeight: '600' },
   author: { fontSize: 13, marginTop: 2 },

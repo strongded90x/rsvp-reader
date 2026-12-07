@@ -59,3 +59,51 @@ export function lastLE(sorted, value) {
   }
   return ans;
 }
+
+/**
+ * Режим «по несколько слов»: где кончается фраза, начатая со слова i.
+ * Не перескакиваем через абзац и конец предложения, не собираем слишком длинные фразы.
+ */
+const MAX_PHRASE_CHARS = 18;
+
+export function chunkEnd(words, breaks, i, size) {
+  let end = i + 1;
+  if (size <= 1) return end;
+  let chars = words[i].length;
+  while (end < i + size && end < words.length) {
+    const prev = words[end - 1];
+    if (breaks.has(end) || /[.!?…:;]["»”)]*$/.test(prev)) break;
+    const next = words[end];
+    if (chars + 1 + next.length > MAX_PHRASE_CHARS) break;
+    chars += 1 + next.length;
+    end++;
+  }
+  return end;
+}
+
+/**
+ * Опорная буква для фразы: берём слово, на которое приходится ~треть фразы,
+ * и ставим опору по обычному правилу внутри него.
+ */
+export function phraseFocusIndex(phrase) {
+  if (phrase.indexOf(' ') < 0) return getFocusIndex(phrase);
+  const target = phrase.length * 0.35;
+  let start = 0;
+  for (const w of phrase.split(' ')) {
+    const end = start + w.length;
+    if (target <= end || end >= phrase.length) return start + getFocusIndex(w);
+    start = end + 1;
+  }
+  return getFocusIndex(phrase);
+}
+
+/** Сколько показывать фразу из нескольких слов. */
+export function phraseDuration({ words, wpm, nextIsParagraphStart }) {
+  if (words.length === 1) return wordDuration({ word: words[0], wpm, nextIsParagraphStart });
+  let ms = 0;
+  words.forEach((w, k) => {
+    ms += wordDuration({ word: w, wpm, nextIsParagraphStart: k === words.length - 1 && nextIsParagraphStart });
+  });
+  // Группа читается чуть экономнее, чем те же слова по одному
+  return Math.round(ms * 0.9);
+}

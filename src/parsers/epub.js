@@ -248,9 +248,36 @@ export async function parseEpubBytes(bytes) {
 
   if (!result.words.length) throw new Error('В EPUB не найден текст');
 
+  let cover = null;
+  try {
+    cover = await readCover(zip, opf, opfPath, manifest);
+  } catch {}
+
   return {
     title: metaField(opf, 'title'),
     author: metaField(opf, 'creator'),
     ...result,
+    cover,
   };
+}
+
+const IMAGE_TYPE = /^image\/(jpeg|jpg|png|gif|webp)$/i;
+
+/** Обложка: EPUB3 properties="cover-image", EPUB2 <meta name="cover">, либо картинка с «cover» в имени. */
+async function readCover(zip, opf, opfPath, manifest) {
+  const images = manifest.filter((it) => IMAGE_TYPE.test(it.mediaType || ''));
+  let item = images.find((it) => /\bcover-image\b/.test(it.properties || ''));
+  if (!item) {
+    const metaTag = opf.match(/<meta\b[^>]*name\s*=\s*["']cover["'][^>]*>/i)?.[0];
+    const id = metaTag && getAttr(metaTag, 'content');
+    if (id) item = images.find((it) => it.id === id) || images.find((it) => it.href === id);
+  }
+  if (!item) item = images.find((it) => /cover/i.test(`${it.id} ${it.href}`));
+  if (!item) return null;
+  const file = findFile(zip, resolveHref(opfPath, item.href));
+  if (!file) return null;
+  const base64 = await file.async('base64');
+  // Слишком большие обложки (>3 МБ) не храним
+  if (base64.length > 4 * 1024 * 1024) return null;
+  return { mime: item.mediaType.toLowerCase().replace('jpg', 'jpeg'), base64 };
 }

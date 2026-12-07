@@ -75,3 +75,19 @@ export async function removeFile(path) {
 export function cachePath(bookId) {
   return `${BOOKS_DIR}${bookId}.cache.json`;
 }
+
+/** В браузере обложку храним прямо как data: URI. */
+export async function writeCover(bookId, mime, base64) {
+  return `data:${mime};base64,${base64}`;
+}
+
+export async function downloadToCache(url) {
+  let resp;
+  try {
+    resp = await fetch(url);
+  } catch {
+    throw new Error('Браузер не дал скачать страницу (сайт запрещает загрузку с других сайтов). В приложении на телефоне это работает.');
+  }
+  if (!resp.ok) throw new Error(`Сайт ответил ошибкой ${resp.status}`);
+  return { uri: URL.createObjectURL(await resp.blob()) };
+}

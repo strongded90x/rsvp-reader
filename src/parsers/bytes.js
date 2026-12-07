@@ -197,8 +197,10 @@ export function decodeText(bytes) {
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return decodeUtf16(bytes, 2, true);
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return decodeUtf16(bytes, 2, false);
 
-  const head = bytesToLatin1(bytes.subarray(0, 256));
-  const declared = head.match(/encoding\s*=\s*["']([\w\-]+)["']/i);
+  const head = bytesToLatin1(bytes.subarray(0, 4096));
+  const declared =
+    head.slice(0, 256).match(/encoding\s*=\s*["']([\w\-]+)["']/i) ||
+    head.match(/<meta[^>]+charset\s*=\s*["']?([\w\-]+)/i);
   if (declared) {
     const enc = declared[1].toLowerCase();
     if (enc.includes('1251')) return decodeCp1251(bytes);

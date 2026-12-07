@@ -32,6 +32,14 @@ const THEMES = [
   { key: 'dark', label: 'Тёмная' },
 ];
 
+const GOALS = [
+  { key: 0, label: 'Выкл' },
+  { key: 1000, label: '1 000' },
+  { key: 3000, label: '3 000' },
+  { key: 5000, label: '5 000' },
+  { key: 10000, label: '10 000' },
+];
+
 const PREVIEW_WORD = 'литература';
 
 export default function SettingsScreen() {
@@ -105,6 +113,15 @@ export default function SettingsScreen() {
               </View>
             ))}
           </View>
+          <Text style={[styles.switchTitle, { color: colors.text, marginTop: 16, marginBottom: 8 }]}>
+            Цель на день{settings.dailyGoal ? `: ${formatNumber(today.words)} из ${formatNumber(settings.dailyGoal)}` : ''}
+          </Text>
+          <ChipRow
+            colors={colors}
+            items={GOALS}
+            active={settings.dailyGoal || 0}
+            onPick={(k) => setSetting('dailyGoal', k)}
+          />
         </Section>
       )}
 
@@ -192,6 +209,24 @@ export default function SettingsScreen() {
       </Section>
 
       <Section title="Чтение" colors={colors}>
+        <Text style={[styles.switchTitle, { color: colors.text, marginBottom: 8 }]}>Слов за раз</Text>
+        <ChipRow
+          colors={colors}
+          items={[
+            { key: 1, label: '1 слово' },
+            { key: 2, label: 'до 2' },
+            { key: 3, label: 'до 3' },
+          ]}
+          active={settings.chunkSize || 1}
+          onPick={(k) => setSetting('chunkSize', k)}
+        />
+        <SwitchRow
+          colors={colors}
+          title="Тренировка скорости"
+          desc="Во время чтения каждую минуту +10 слов/мин. Мягко растягивает привычный темп."
+          value={!!settings.trainer}
+          onChange={toggle('trainer')}
+        />
         <SwitchRow
           colors={colors}
           title="Опорная буква"
@@ -244,7 +279,7 @@ export default function SettingsScreen() {
       )}
 
       <Text style={[styles.about, { color: colors.textMuted }]}>
-        RSVP Reader 1.1 · всё хранится только на устройстве.{'\n'}Вдохновлён rsvpnano.
+        RSVP Reader 1.2 · всё хранится только на устройстве.{'\n'}Вдохновлён rsvpnano.
       </Text>
     </ScrollView>
   );

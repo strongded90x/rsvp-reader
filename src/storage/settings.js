@@ -11,6 +11,9 @@ export const DEFAULT_SETTINGS = {
   countdown: true, // отсчёт 3-2-1 перед стартом
   rampUp: true, // плавный разгон после паузы
   showContext: true, // текст вокруг слова на паузе
+  chunkSize: 1, // слов за раз: 1, 2 или 3
+  trainer: false, // тренировка: +10 слов/мин каждую минуту чтения
+  dailyGoal: 3000, // цель на день в словах, 0 — выключено
 };
 
 export async function loadSettings() {

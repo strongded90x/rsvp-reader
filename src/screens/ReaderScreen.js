@@ -9,6 +9,7 @@ import {
   ScrollView,
   Modal,
   FlatList,
+  Animated,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
@@ -31,8 +32,10 @@ import {
   estimateRemainingMs,
   formatDuration,
   formatNumber,
+  getStats,
+  dayKey,
 } from '../storage/stats';
-import { getFocusIndex, wordDuration, lastLE } from '../utils/rsvp';
+import { getFocusIndex, lastLE, chunkEnd, phraseFocusIndex, phraseDuration } from '../utils/rsvp';
 import { useSwipe } from '../utils/useSwipe';
 import { hapticTap, hapticBump, hapticSuccess } from '../utils/haptics';
 
@@ -40,11 +43,15 @@ const KEEP_AWAKE_TAG = 'rsvp-reader-reading';
 const RAMP_WORDS = 6; // сколько слов разгоняемся после старта
 const PIVOT = 0.4; // где по ширине стоит опорная буква (доля от ширины)
 const CHAR_W = 0.6; // средняя ширина символа в долях кегля — для подгонки длинных слов
+const NBSP = String.fromCharCode(160);
 
 export default function ReaderScreen({ route, navigation }) {
   const { book } = route.params;
   const { colors, settings, setWpm, fontFamily } = useThemeMode();
   const { wpm, fontSize, showFocusLetter, countdown: useCountdown, rampUp, showContext } = settings;
+  const chunkSize = settings.chunkSize || 1;
+  const trainer = !!settings.trainer;
+  const dailyGoal = settings.dailyGoal || 0;
   const insets = useSafeAreaInsets();
 
   const [loading, setLoading] = useState(true);
@@ -65,6 +72,12 @@ export default function ReaderScreen({ route, navigation }) {
   const wpmRef = useRef(wpm);
   const rampRef = useRef(RAMP_WORDS);
   const rampUpRef = useRef(rampUp);
+  const chunkRef = useRef(chunkSize);
+  // Цель на день: сколько слов было прочитано сегодня до открытия книги
+  const todayBaseRef = useRef(null);
+  const sessionWordsRef = useRef(0);
+  const goalShownRef = useRef(false);
+  const [toast, setToast] = useState(null);
   const wasFinishedRef = useRef(false);
 
   // Статистика: считаем только время, когда слова реально шли
@@ -76,6 +89,17 @@ export default function ReaderScreen({ route, navigation }) {
 
   wpmRef.current = wpm;
   rampUpRef.current = rampUp;
+  chunkRef.current = chunkSize;
+
+  const showToast = useCallback((text) => setToast({ text, key: Date.now() }), []);
+
+  useEffect(() => {
+    getStats().then((st) => {
+      todayBaseRef.current = st.daily?.[dayKey()]?.words || 0;
+      if (dailyGoal && todayBaseRef.current >= dailyGoal) goalShownRef.current = true;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // --- Кнопка оглавления в шапке ---
   useLayoutEffect(() => {
@@ -222,14 +246,24 @@ export default function ReaderScreen({ route, navigation }) {
     flushStats(firstTime ? { booksFinished: 1 } : {});
   }, [pause, saveProgress, flushStats]);
 
+  const checkGoal = () => {
+    if (!dailyGoal || goalShownRef.current || todayBaseRef.current == null) return;
+    if (todayBaseRef.current + sessionWordsRef.current >= dailyGoal) {
+      goalShownRef.current = true;
+      hapticSuccess();
+      showToast(`🎯 Цель на сегодня выполнена: ${formatNumber(dailyGoal)} слов!`);
+    }
+  };
+
   const step = useCallback(() => {
     const data = contentRef.current;
     if (!data || modeRef.current !== 'playing') return;
     const i = idxRef.current;
-    let ms = wordDuration({
-      word: data.words[i],
+    const end = chunkEnd(data.words, data.breaks, i, chunkRef.current);
+    let ms = phraseDuration({
+      words: data.words.slice(i, end),
       wpm: wpmRef.current,
-      nextIsParagraphStart: data.breaks.has(i + 1),
+      nextIsParagraphStart: data.breaks.has(end),
     });
     if (rampRef.current < RAMP_WORDS) {
       ms *= 1 + (RAMP_WORDS - rampRef.current) * 0.12;
@@ -237,13 +271,15 @@ export default function ReaderScreen({ route, navigation }) {
     }
     timerRef.current = setTimeout(() => {
       if (modeRef.current !== 'playing') return;
-      pendingWordsRef.current++;
-      if (i >= data.words.length - 1) {
+      pendingWordsRef.current += end - i;
+      sessionWordsRef.current += end - i;
+      checkGoal();
+      if (end >= data.words.length) {
         finish();
         return;
       }
-      idxRef.current = i + 1;
-      setIdx(i + 1);
+      idxRef.current = end;
+      setIdx(end);
       step();
     }, ms);
   }, [finish]);
@@ -298,6 +334,18 @@ export default function ReaderScreen({ route, navigation }) {
   }, [start, pause]);
 
   useEffect(() => () => clearTimers(), []);
+
+  // --- Тренировка: каждую минуту чтения +10 слов/мин ---
+  useEffect(() => {
+    if (!trainer || mode !== 'playing') return undefined;
+    const id = setInterval(() => {
+      const next = Math.min(1000, wpmRef.current + 10);
+      if (next === wpmRef.current) return;
+      setWpm(next);
+      showToast(`Скорость ↑ ${next} слов/мин`);
+    }, 60000);
+    return () => clearInterval(id);
+  }, [trainer, mode, setWpm, showToast]);
 
   // --- Keep awake во время чтения ---
   const awakeRef = useRef(false);
@@ -384,7 +432,8 @@ export default function ReaderScreen({ route, navigation }) {
 
   // --- Производные данные ---
   const total = content?.words.length || 0;
-  const currentWord = content?.words[idx] || '';
+  const phraseEnd = content ? chunkEnd(content.words, content.breaks, idx, chunkSize) : idx + 1;
+  const currentWord = content ? content.words.slice(idx, phraseEnd).join(' ') : '';
   const chapterIdx = useMemo(() => {
     if (!content?.chapters.length) return -1;
     return lastLE(
@@ -434,7 +483,9 @@ export default function ReaderScreen({ route, navigation }) {
         <Text style={[styles.topText, { color: colors.textMuted }]} numberOfLines={1}>
           {percent.toFixed(percent < 10 ? 1 : 0)}%{chapter ? `  ·  ${chapter.title}` : ''}
         </Text>
-        <Text style={[styles.topText, { color: colors.textMuted }]}>≈ {formatDuration(remaining)}</Text>
+        <Text style={[styles.topText, { color: colors.textMuted }]}>
+          {trainer ? '↑ ' : ''}≈ {formatDuration(remaining)}
+        </Text>
       </View>
 
       {/* Сцена: слово. Тап — пуск/пауза, свайпы — навигация */}
@@ -459,6 +510,7 @@ export default function ReaderScreen({ route, navigation }) {
         ) : (
           <RsvpWord
             word={currentWord}
+            focusIndex={phraseFocusIndex(currentWord)}
             fontSize={fontSize}
             fontFamily={fontFamily}
             colors={colors}
@@ -468,10 +520,12 @@ export default function ReaderScreen({ route, navigation }) {
         )}
       </View>
 
+      {toast && <Toast key={toast.key} text={toast.text} colors={colors} onDone={() => setToast(null)} />}
+
       {/* Низ: на паузе — контекст, во время чтения — тоже зона тапа */}
       <View style={styles.lower}>
         {paused && !finished && showContext ? (
-          <ContextView content={content} idx={idx} colors={colors} onPick={(i) => { hapticTap(); jumpTo(i); }} />
+          <ContextView content={content} idx={idx} hlEnd={phraseEnd} colors={colors} onPick={(i) => { hapticTap(); jumpTo(i); }} />
         ) : (
           <View style={styles.lowerTap} {...swipeHandlers}>
             {paused && (
@@ -547,7 +601,7 @@ export default function ReaderScreen({ route, navigation }) {
  * Левая часть прижата вправо к опорной букве, правая — влево.
  * Длинные слова уменьшаем, чтобы влезли.
  */
-function RsvpWord({ word, fontSize, fontFamily, colors, showFocus, width }) {
+function RsvpWord({ word, focusIndex, fontSize, fontFamily, colors, showFocus, width }) {
   if (!word) return null;
   const textStyle = { fontSize, fontFamily, color: colors.text };
 
@@ -560,10 +614,11 @@ function RsvpWord({ word, fontSize, fontFamily, colors, showFocus, width }) {
     );
   }
 
-  const f = getFocusIndex(word);
-  const before = word.slice(0, f);
+  const f = focusIndex ?? getFocusIndex(word);
+  // Обычные пробелы по краям частей схлопываются — заменяем на неразрывные
+  const before = word.slice(0, f).replace(/ /g, NBSP);
   const focus = word.charAt(f);
-  const after = word.slice(f + 1);
+  const after = word.slice(f + 1).replace(/ /g, NBSP);
 
   // Подгонка кегля: левая часть должна влезть в PIVOT*width, правая — в остаток
   const box = fontSize * 0.72;
@@ -613,6 +668,27 @@ function AnchorLines({ colors, width }) {
   );
 }
 
+/** Всплывающая подсказка поверх читалки, исчезает сама. */
+function Toast({ text, colors, onDone }) {
+  const opacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.sequence([
+      Animated.timing(opacity, { toValue: 1, duration: 200, useNativeDriver: true }),
+      Animated.delay(2200),
+      Animated.timing(opacity, { toValue: 0, duration: 300, useNativeDriver: true }),
+    ]).start(() => onDone());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[styles.toast, { opacity, backgroundColor: colors.buttonBg }]}
+    >
+      <Text style={{ color: colors.buttonText, fontWeight: '600', textAlign: 'center' }}>{text}</Text>
+    </Animated.View>
+  );
+}
+
 function FinishCard({ colors, total }) {
   return (
     <View style={{ alignItems: 'center', paddingHorizontal: 24 }} pointerEvents="none">
@@ -626,7 +702,7 @@ function FinishCard({ colors, total }) {
 }
 
 /** Текст вокруг текущего слова. Тап по слову — перейти к нему. */
-function ContextView({ content, idx, colors, onPick }) {
+function ContextView({ content, idx, hlEnd, colors, onPick }) {
   const range = useMemo(() => {
     const arr = content.breaksArr;
     const k = lastLE(arr, idx);
@@ -645,7 +721,7 @@ function ContextView({ content, idx, colors, onPick }) {
   const parts = [];
   for (let i = range[0]; i < range[1]; i++) {
     if (i > range[0]) parts.push(content.breaks.has(i) ? '\n\n' : ' ');
-    const current = i === idx;
+    const current = i >= idx && i < (hlEnd || idx + 1);
     parts.push(
       <Text
         key={i}
@@ -816,6 +892,17 @@ const styles = StyleSheet.create({
   orpRight: { flex: 1, alignItems: 'flex-start' },
   word: { fontWeight: '500', letterSpacing: 0.3 },
   focusChar: { fontWeight: '700' },
+  toast: {
+    position: 'absolute',
+    top: 44,
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    maxWidth: '90%',
+    zIndex: 10,
+    elevation: 6,
+  },
   finishTitle: { fontSize: 22, fontWeight: '700', marginVertical: 8 },
   lower: { flex: 1, paddingHorizontal: 16, paddingBottom: 12 },
   lowerTap: { flex: 1, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 12 },

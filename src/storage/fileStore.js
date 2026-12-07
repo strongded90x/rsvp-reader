@@ -59,3 +59,38 @@ export async function removeFile(path) {
 export function cachePath(bookId) {
   return `${BOOKS_DIR}${bookId}.cache.json`;
 }
+
+const UA = 'Mozilla/5.0 (Linux; Android 14) RSVPReader/1.2 (+https://github.com/strongded90x/rsvp-reader)';
+
+function coverExt(mime) {
+  if (/png/.test(mime)) return 'png';
+  if (/gif/.test(mime)) return 'gif';
+  if (/webp/.test(mime)) return 'webp';
+  return 'jpg';
+}
+
+/** Сохраняет обложку, возвращает URI для <Image>. */
+export async function writeCover(bookId, mime, base64) {
+  await ensureDir();
+  const path = `${BOOKS_DIR}${bookId}.cover.${coverExt(mime)}`;
+  await FS.writeAsStringAsync(path, base64, { encoding: FS.EncodingType.Base64 });
+  return path;
+}
+
+/** Скачивает страницу/файл во временную папку. */
+export async function downloadToCache(url) {
+  const target = `${FS.cacheDirectory}dl_${Date.now()}`;
+  let res;
+  try {
+    res = await FS.downloadAsync(url, target, {
+      headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/pdf,application/epub+zip,*/*' },
+    });
+  } catch (e) {
+    throw new Error(`Не удалось скачать: ${e?.message || 'нет связи'}`);
+  }
+  if (res.status >= 400) {
+    await removeFile(target);
+    throw new Error(`Сайт ответил ошибкой ${res.status}`);
+  }
+  return { uri: res.uri };
+}

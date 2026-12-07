@@ -7,6 +7,8 @@ import {
   writeText,
   removeFile,
   cachePath,
+  writeCover,
+  downloadToCache,
 } from './fileStore';
 import { detectFormat, sniffFormat, parseBookBytes } from '../parsers';
 
@@ -15,9 +17,9 @@ const PROGRESS_PREFIX = '@rsvp:progress:';
 const WELCOME_KEY = '@rsvp:welcomeAdded';
 
 // Меняем, когда парсеры начинают выдавать другой результат — старый кэш перестроится
-export const PARSER_VERSION = 2;
+export const PARSER_VERSION = 3;
 
-// Book: { id, title, author, format, localPath, addedAt, sizeBytes, wordCount, chapterCount, lastOpenedAt }
+// Book: { id, title, author, format, localPath, addedAt, sizeBytes, wordCount, chapterCount, lastOpenedAt, cover?, sourceUrl? }
 
 export async function getLibrary() {
   try {
@@ -88,14 +90,21 @@ export async function loadBookContent(book) {
   const cached = await loadCache(book.id);
   if (cached && cached.words.length) return cached;
   const bytes = await readBytes(book.localPath);
-  const parsed = await parseBookBytes(bytes, book.format);
+  const parsed = await parseBookBytes(bytes, book.format, book.sourceUrl);
   await saveCache(book.id, parsed);
+  // Книга добавлена до появления обложек — достаём обложку заодно
+  if (parsed.cover && !book.cover) {
+    try {
+      const cover = await writeCover(book.id, parsed.cover.mime, parsed.cover.base64);
+      await updateBook(book.id, { cover });
+    } catch {}
+  }
   return parsed;
 }
 
 // --- Добавление книг ---
 
-async function finalizeImport({ id, path, size, name, format, parsed }) {
+async function finalizeImport({ id, path, size, name, format, parsed, sourceUrl }) {
   const book = {
     id,
     title: parsed.title || (name || '').replace(/(\.fb2)?\.[^.]+$/i, '') || 'Без названия',
@@ -106,7 +115,13 @@ async function finalizeImport({ id, path, size, name, format, parsed }) {
     sizeBytes: size,
     wordCount: parsed.words.length,
     chapterCount: parsed.chapters?.length || 0,
+    ...(sourceUrl ? { sourceUrl } : {}),
   };
+  if (parsed.cover) {
+    try {
+      book.cover = await writeCover(id, parsed.cover.mime, parsed.cover.base64);
+    } catch {}
+  }
   await saveCache(id, parsed);
   const lib = await getLibrary();
   lib.unshift(book);
@@ -118,20 +133,39 @@ async function finalizeImport({ id, path, size, name, format, parsed }) {
  * Импорт файла по URI (из пикера или «Открыть с помощью»).
  * name может быть пустым — тогда формат угадываем по содержимому.
  */
-export async function importBookFromUri(uri, name) {
+export async function importBookFromUri(uri, name, { sourceUrl } = {}) {
   const id = newId();
   const { path, size } = await importFile(uri, `${id}_${safeName(name || 'book')}`);
   try {
     const bytes = await readBytes(path);
     const format = detectFormat(name) || (await sniffFormat(bytes));
     if (!format) {
-      throw new Error('Не удалось распознать формат. Поддерживаются TXT, EPUB, FB2, FB2.ZIP и PDF.');
+      throw new Error('Не удалось распознать формат. Поддерживаются TXT, EPUB, FB2, FB2.ZIP, PDF и HTML.');
     }
-    const parsed = await parseBookBytes(bytes, format);
-    return await finalizeImport({ id, path, size, name, format, parsed });
+    const parsed = await parseBookBytes(bytes, format, sourceUrl);
+    return await finalizeImport({ id, path, size, name, format, parsed, sourceUrl });
   } catch (e) {
     await removeFile(path);
     throw e;
+  }
+}
+
+/** Статья или файл по ссылке: страница → текст статьи, PDF/EPUB/FB2 — как обычная книга. */
+export async function importBookFromUrl(rawUrl) {
+  let url = (rawUrl || '').trim();
+  if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+  if (!/^https?:\/\/[^\s/]+\.[^\s/]+/i.test(url)) throw new Error('Это не похоже на ссылку');
+  const { uri } = await downloadToCache(url);
+  try {
+    let name = '';
+    try {
+      name = decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || '');
+    } catch {}
+    if (!detectFormat(name)) name = '';
+    return await importBookFromUri(uri, name, { sourceUrl: url });
+  } finally {
+    if (!/^blob:/.test(uri)) await removeFile(uri);
+    else URL.revokeObjectURL?.(uri);
   }
 }
 
@@ -173,6 +207,7 @@ export async function deleteBook(bookId) {
   const lib = await getLibrary();
   const book = lib.find((b) => b.id === bookId);
   if (book?.localPath) await removeFile(book.localPath);
+  if (book?.cover && !book.cover.startsWith('data:')) await removeFile(book.cover);
   await removeFile(cachePath(bookId));
   await setLibrary(lib.filter((b) => b.id !== bookId));
   await AsyncStorage.removeItem(PROGRESS_PREFIX + bookId);
