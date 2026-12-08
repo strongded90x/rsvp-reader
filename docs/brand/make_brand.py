@@ -41,6 +41,16 @@ def focus_index(word):
     return lead + f
 
 
+def card(img, radius):
+    """Скруглённые прозрачные углы — на GitHub картинка ложится аккуратной карточкой в любой теме."""
+    w, h = img.size
+    big = Image.new('L', (w * 4, h * 4), 0)
+    ImageDraw.Draw(big).rounded_rectangle([0, 0, w * 4 - 1, h * 4 - 1], radius=radius * 4, fill=255)
+    out = img.convert('RGBA')
+    out.putalpha(big.resize((w, h), Image.LANCZOS))
+    return out
+
+
 def rgba(c, a):
     return (c[0], c[1], c[2], max(0, min(255, int(round(a * 255)))))
 
@@ -270,8 +280,8 @@ def hero(path_out, social_out):
     c.put(lay)
 
     out = c.done((W * 2, H * 2))
-    out.save(path_out, optimize=True)
-    out.resize((W, H), Image.LANCZOS).save(social_out, optimize=True)
+    card(out, 36).save(path_out, optimize=True)
+    out.resize((W, H), Image.LANCZOS).save(social_out, optimize=True)   # превью ссылок — без скруглений
 
 
 # ---------------------------------------------------------------------------------------
@@ -333,11 +343,17 @@ def demo_gif(path_out):
         return [tuple(int(round(a[j] + (b[j] - a[j]) * t / (n - 1))) for j in range(3)) for t in range(n)]
     colors = ramp(INK, PAPER, 96) + ramp(INK, CORAL, 96) + ramp(PAPER, CORAL, 48)[1:-1]
     flat = [v for col in colors for v in col]
-    flat += flat[-3:] * (256 - len(colors))
+    flat += [255, 0, 255] * (256 - len(colors))   # хвост палитры — цвет, которого нет в кадре; 255 — прозрачный
     pal = Image.new('P', (1, 1))
     pal.putpalette(flat)
     q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
-    q[0].save(path_out, save_all=True, append_images=q[1:], duration=durs, loop=0, optimize=True, disposal=1)
+    TR = 255
+    corner = card(Image.new('RGB', (W, H)), 18).getchannel('A').point(lambda v: 255 if v >= 128 else 0)
+    hole = Image.new('P', (W, H), TR)
+    for i, f in enumerate(q):
+        f.paste(hole, (0, 0), corner.point(lambda v: 255 - v))
+    q[0].save(path_out, save_all=True, append_images=q[1:], duration=durs, loop=0, optimize=False,
+              disposal=1, transparency=TR)
 
 
 # ---------------------------------------------------------------------------------------
@@ -377,7 +393,7 @@ def showcase(shots_dir, path_out):
     phone(c, 230, top_side, os.path.join(shots_dir, 'library.png'), side, 'БИБЛИОТЕКА')
     phone(c, 970, top_side, os.path.join(shots_dir, 'settings.png'), side, 'СТАТИСТИКА И НАСТРОЙКИ')
     phone(c, 600, top_mid, os.path.join(shots_dir, 'reader.png'), mid, 'ЧИТАЛКА · ТЕКСТ ВОКРУГ СЛОВА')
-    c.done((W * 2, H * 2)).save(path_out, optimize=True)
+    card(c.done((W * 2, H * 2)), 36).save(path_out, optimize=True)
 
 
 def band(path_out, word='строкам —'):
@@ -414,7 +430,7 @@ def band(path_out, word='строкам —'):
     c.text(d, CX, H - 34, 'XIAOMI SMART BAND 10  ·  СЛОВО ВДОЛЬ ЭКРАНА  ·  СИНХРОНИЗАЦИЯ С ТЕЛЕФОНОМ',
            MONO, 9, rgba(PAPER, 0.42), anchor='ms', tracking=1.6)
     c.put(lay)
-    c.done((W * 2, H * 2)).save(path_out, optimize=True)
+    card(c.done((W * 2, H * 2)), 36).save(path_out, optimize=True)
 
 
 if __name__ == '__main__':
