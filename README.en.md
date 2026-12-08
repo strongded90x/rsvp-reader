@@ -5,6 +5,12 @@
 <h3 align="center">Read 2–3× faster: one word at a time, at one fixed point.<br/>On your phone and on your wrist.</h3>
 
 <p align="center">
+  <a href="https://github.com/strongded90x/rsvp-reader/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/github/v/release/strongded90x/rsvp-reader?style=for-the-badge&label=Download&logo=android&logoColor=F2F2EF&labelColor=0B0B0B&color=FF5A5A" height="40" /></a>
+  <br/>
+  <sub>APK for the phone (Android 7.0+) · RPK for Xiaomi Smart Band 10</sub>
+</p>
+
+<p align="center">
   <img alt="Android" src="https://img.shields.io/badge/Android-1A1A1A?style=for-the-badge&logo=android&logoColor=FF5A5A&labelColor=0B0B0B" />
   <img alt="Xiaomi Smart Band 10" src="https://img.shields.io/badge/Xiaomi%20Smart%20Band%2010-1A1A1A?style=for-the-badge&logo=xiaomi&logoColor=FF5A5A&labelColor=0B0B0B" />
   <img alt="Expo SDK 54" src="https://img.shields.io/badge/Expo-SDK%2054-1A1A1A?style=for-the-badge&logo=expo&logoColor=F2F2EF&labelColor=0B0B0B" />
@@ -78,6 +84,10 @@ Tap ⌚ next to a book and reading continues on the band from the same place. Th
 Installing the `.rpk` uses Notify for Xiaomi; see the Russian README for the step-by-step guide and `scripts/install-rpk-notify.sh`.
 
 ## Getting started
+
+**Prebuilt files** are in [Releases](https://github.com/strongded90x/rsvp-reader/releases/latest): `RSVP-Reader-*.apk` for the phone (Android 7.0+, 64-bit ARM) and `RSVP-band-*.rpk` for the band. Open the APK on your phone and allow installs from that source. A new version installs over the old one and keeps your library and progress.
+
+**From source:**
 
 ```bash
 git clone https://github.com/strongded90x/rsvp-reader.git

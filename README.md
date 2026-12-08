@@ -5,6 +5,12 @@
 <h3 align="center">Читайте в 2–3 раза быстрее: по одному слову, в одной точке экрана.<br/>На телефоне и на запястье.</h3>
 
 <p align="center">
+  <a href="https://github.com/strongded90x/rsvp-reader/releases/latest"><img alt="Скачать последнюю версию" src="https://img.shields.io/github/v/release/strongded90x/rsvp-reader?style=for-the-badge&label=%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C&logo=android&logoColor=F2F2EF&labelColor=0B0B0B&color=FF5A5A" height="40" /></a>
+  <br/>
+  <sub>APK для телефона (Android 7.0+) · RPK для Xiaomi Smart Band 10</sub>
+</p>
+
+<p align="center">
   <img alt="Android" src="https://img.shields.io/badge/Android-1A1A1A?style=for-the-badge&logo=android&logoColor=FF5A5A&labelColor=0B0B0B" />
   <img alt="Xiaomi Smart Band 10" src="https://img.shields.io/badge/Xiaomi%20Smart%20Band%2010-1A1A1A?style=for-the-badge&logo=xiaomi&logoColor=FF5A5A&labelColor=0B0B0B" />
   <img alt="Expo SDK 54" src="https://img.shields.io/badge/Expo-SDK%2054-1A1A1A?style=for-the-badge&logo=expo&logoColor=F2F2EF&labelColor=0B0B0B" />
@@ -127,7 +133,7 @@
 1. Поставьте RSVP Reader **1.3.1+** поверх предыдущей версии: `adb install -r …`, чтобы сохранить библиотеку.
 2. Notify должен знать актуальный ключ браслета. Mi Fitness → Профиль → «Об этом приложении» → 10 нажатий на логотип (журнал выгрузится в `Download/wearablelog`). Затем в Notify: профиль браслета → «Перепривязать часы» → «Импортировать файл» → папка `wearablelog`. Разрешения Mi Fitness **не отбирайте**: он нужен для связи.
 3. К браслету одновременно подключается только одно приложение, поэтому на время установки отключите Mi Fitness: `adb shell pm disable-user --user 0 com.xiaomi.wearable`. Привязка и данные не удаляются.
-4. В Notify: «Устройство» → «Инструменты» → «Стороннее приложение» → кнопка загрузки → файл `.rpk`. Дождитесь «Действительный файл приложения!» → «Установить» → «Обновление завершено».
+4. В Notify: «Устройство» → «Инструменты» → «Стороннее приложение» → кнопка загрузки → файл `.rpk` (из [Releases](https://github.com/strongded90x/rsvp-reader/releases/latest) или своей сборки из `band/dist/`). Дождитесь «Действительный файл приложения!» → «Установить» → «Обновление завершено».
 5. Верните Mi Fitness: `adb shell pm enable com.xiaomi.wearable`, затем `adb shell cmd notification allow_listener com.xiaomi.wearable/com.xiaomi.wearable.home.devices.ble.sync.NotifySyncService`. Остановите Notify и откройте Mi Fitness.
 6. В RSVP Reader: **Настройки → Браслет Xiaomi → Читать и на браслете → Проверить связь**. Должно появиться «Доступ разрешён. RSVP установлен.»
 
@@ -136,6 +142,10 @@
 </details>
 
 ## Установка
+
+**Готовые файлы** лежат в [Releases](https://github.com/strongded90x/rsvp-reader/releases/latest): `RSVP-Reader-*.apk` для телефона (Android 7.0+, 64-битный ARM) и `RSVP-band-*.rpk` для браслета. Откройте APK на телефоне и разрешите установку из этого источника. Новая версия встаёт поверх старой, библиотека и прогресс сохраняются.
+
+**Из исходников:**
 
 ```bash
 git clone https://github.com/strongded90x/rsvp-reader.git
