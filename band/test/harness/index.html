@@ -15,6 +15,8 @@
   #screen div, #screen span, #screen img {
     box-sizing: border-box; display: flex; flex-direction: row;
     flex-shrink: 0; position: relative;
+    /* Как на железе Vela (LVGL): поворот вокруг левого верхнего угла, если origin не задан */
+    transform-origin: 0 0;
   }
   #screen span { display: block; white-space: pre; font-size: 30px; color: #fff; }
   #bezel {
@@ -46,7 +48,8 @@
   </div>
   <div id="notes">
     <p><b>RSVP на браслете</b> — собранное мини-приложение в стенде.</p>
-    <p><b>Тап</b> по слову — пуск/пауза. <b>Свайп вверх/вниз</b> — ±10 слов. Свайп вправо/влево — ±25 слов/мин.</p>
+    <p><b>Тап</b> — пуск/пауза. <b>Удержание</b> — показать отрывок. Сместите палец для выбора слова и отпустите. После отсчёта 3… 2… 1… чтение продолжится с выбранного слова.</p>
+    <p><b>Двойной тап</b> — скорость. Вправо по экрану чтения — +25, влево — −25 слов/мин. Через 3 секунды без касаний чтение продолжится.</p>
     <p><b>📱 Виртуальный телефон</b> (как RSVP Reader на Android):</p>
     <button id="b-open">Открыть книгу и читать</button>
     <button id="b-pause">Пауза с телефона</button>

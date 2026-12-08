@@ -27,14 +27,20 @@ MSYS_NO_PATHCONV=1 "$ADB" push "$(cygpath -w "$RPK")" "/sdcard/Download/$NAME" |
 "$ADB" shell pm disable-user --user 0 $WEAR >/dev/null
 "$ADB" shell monkey -p com.mc.xiaomi1 -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 sleep 12
+# Notify может открыться сразу на экране прошлой установки: там висит СТАРОЕ «Обновление завершено»,
+# и скрипт принимал его за успех. Сначала выходим оттуда назад, в главное меню.
+uidump | grep -q 'Идентификатор браслета' && { "$ADB" shell input keyevent KEYCODE_BACK; sleep 2; }
 "$ADB" shell input tap 970 2140; sleep 2   # вкладка «Устройство» (экран 1080×2340)
 for i in 1 2 3; do uidump | grep -q 'text="Стороннее приложение"' && break; "$ADB" shell input swipe 540 1700 540 700 300; sleep 1; done
-tapt "Стороннее приложение"; sleep 8
+tapt "Стороннее приложение" || { echo "ОТМЕНА: не открылся экран «Стороннее приложение»"; exit 1; }
+sleep 8
 "$ADB" shell input tap 963 2097; sleep 3   # кнопка загрузки файла
 uidump | grep -q "text=\"$NAME\"" || { tapt "Download"; sleep 2; }
-for i in 1 2 3 4 5; do uidump | grep -q "text=\"$NAME\"" && break; "$ADB" shell input swipe 540 1800 540 600 300; sleep 1.5; done
-tapt "$NAME"; sleep 4
-uitext | grep -q "Действительный файл приложения" || echo "ВНИМАНИЕ: Notify не подтвердил файл"
+# В папке Download файлы RSVP-band-* стоят ниже русских названий — листаем подольше
+for i in 1 2 3 4 5 6 7 8; do uidump | grep -q "text=\"$NAME\"" && break; "$ADB" shell input swipe 540 1800 540 600 300; sleep 1.5; done
+tapt "$NAME" || { echo "ОТМЕНА: файл $NAME не найден в окне выбора"; exit 1; }
+sleep 4
+uitext | grep -q "Действительный файл приложения" || { echo "ОТМЕНА: Notify не подтвердил файл"; exit 1; }
 tapt "Установить"
 for i in $(seq 1 12); do
   sleep 4

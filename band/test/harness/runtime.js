@@ -129,6 +129,8 @@ function styleTableToCss(table) {
       const body = Object.entries(decls)
         .map(([k, v]) => k === 'transform'
           ? 'transform:' + Object.entries(JSON.parse(v)).map(([op, arg]) => op + '(' + arg + ')').join(' ')
+          // на браслете проценты в transform-origin читаются как px (50% → 50px)
+          : k === 'transformOrigin' ? 'transform-origin:' + String(v).replace(/%/g, 'px')
           : kebab(k) + ':' + v)
         .join(';')
       return '#screen ' + sel + '{' + body + '}'
@@ -233,7 +235,9 @@ function update(el, v) {
   if (st) for (const [k, s] of Object.entries(st)) el.style[k] = s
   if (v.type === 'scroll') {
     const y = val(o.scrollY)
+    const x = val(o.scrollX)
     el.style.overflowY = y === 'true' || y === true ? 'auto' : 'hidden'
+    el.style.overflowX = x === 'true' || x === true ? 'auto' : 'hidden'
   }
   if (v.type === 'image') {
     // Absolute app paths resolve against the package root, which is build/.
@@ -391,6 +395,17 @@ async function boot() {
   }, true)
   const data = JSON.parse(JSON.stringify(def.data))
   const vm = {}
+  // this.$element(id): то, что нужно странице от элемента — прокрутка scroll
+  vm.$element = (id) => {
+    const el = document.getElementById(id)
+    return {
+      scrollTo(o) {
+        if (!el || !o) return
+        if (o.left != null) el.scrollLeft = o.left
+        if (o.top != null) el.scrollTop = o.top
+      }
+    }
+  }
   let pending = false
   let renders = 0
   function render() {
@@ -448,7 +463,7 @@ async function boot() {
 
 // ---------- simulator mode (?sim) ----------
 // What the band's system does around the app, for trying it by hand: a
-// long-press, the right swipe that is "back", and closing the app. Off in
+// long-press and the app closing itself. Off in
 // the tests, which drive these directly.
 function simulator(screen, vm) {
   document.body.classList.add('sim', 'clean')
@@ -471,13 +486,10 @@ function simulator(screen, vm) {
   screen.addEventListener('pointerup', (e) => {
     if (timer) { clearTimeout(timer); timer = null }
     if (!down) return
-    const dx = e.clientX - down.x
-    const dy = e.clientY - down.y
     down = null
-    if (dx > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-      if (vm.onBackPress) vm.onBackPress()
-      if (window.__terminated) closed()
-    }
+    // Band 10 не присылает системный «назад», пока страница ловит касания;
+    // приложение выходит само (свайп от левого края) — тогда показываем «закрыто».
+    if (window.__terminated && !document.getElementById('sim-closed')) closed()
   }, true)
   const closed = () => {
     const o = document.createElement('div')

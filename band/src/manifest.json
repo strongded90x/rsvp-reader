@@ -1,8 +1,8 @@
 {
   "package": "com.umidjon.rsvpreader",
   "name": "RSVP",
-  "versionName": "1.1.2",
-  "versionCode": 4,
+  "versionName": "1.2.3",
+  "versionCode": 12,
   "minPlatformVersion": 1000,
   "icon": "/common/logo.png",
   "deviceTypeList": ["watch"],
@@ -11,7 +11,8 @@
     { "name": "system.interconnect" },
     { "name": "system.vibrator" },
     { "name": "system.brightness" },
-    { "name": "system.router" }
+    { "name": "system.router" },
+    { "name": "system.app" }
   ],
   "config": {
     "logLevel": "warn",

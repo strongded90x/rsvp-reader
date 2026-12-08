@@ -37,6 +37,7 @@ import {
   readingStreak,
 } from '../storage/stats';
 import BookCover from '../components/BookCover';
+import bandAPI from '../band/native';
 import { SUPPORTED_LABEL } from '../parsers';
 import { WELCOME_TITLE, WELCOME_AUTHOR, WELCOME_TEXT } from '../content/welcome';
 import { hapticTap, hapticBump, hapticSuccess } from '../utils/haptics';
@@ -90,13 +91,15 @@ export default function LibraryScreen({ navigation }) {
       .catch((e) => console.warn('welcome book failed', e));
   }, [refresh]);
 
+  // band: true — экран чтения сразу продолжит книгу на браслете с сохранённого места
   const openBook = useCallback(
-    (book) => {
+    (book, band = false) => {
       hapticTap();
-      navigation.navigate('Reader', { book });
+      navigation.navigate('Reader', band ? { book, band: true } : { book });
     },
     [navigation]
   );
+  const bandOn = !!(settings.bandEnabled && bandAPI);
 
   const runImport = useCallback(
     async (label, fn, { open = false } = {}) => {
@@ -248,13 +251,24 @@ export default function LibraryScreen({ navigation }) {
             </View>
           )}
         </TouchableOpacity>
+        {bandOn && (
+          <TouchableOpacity
+            style={styles.bandBtn}
+            onPress={() => openBook(item, true)}
+            hitSlop={{ top: 10, bottom: 10, left: 6, right: 0 }}
+            accessibilityLabel="Читать на браслете"
+          >
+            <Text style={styles.bandBtnText}>⌚</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           style={styles.menuBtn}
           onPress={() => {
             hapticTap();
             setMenuBook(item);
           }}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          // рядом кнопка ⌚: не залезаем на неё зоной нажатия
+          hitSlop={{ top: 10, bottom: 10, left: bandOn ? 0 : 10, right: 10 }}
           accessibilityLabel="Действия с книгой"
         >
           <Text style={[styles.menuBtnText, { color: colors.textMuted }]}>⋯</Text>
@@ -310,6 +324,15 @@ export default function LibraryScreen({ navigation }) {
             <View style={[styles.continueBar, { backgroundColor: colors.buttonText + '33' }]}>
               <View style={{ width: `${percent}%`, height: '100%', backgroundColor: colors.accent }} />
             </View>
+            {bandOn && (
+              <TouchableOpacity
+                onPress={() => openBook(lastBook, true)}
+                style={[styles.continueBand, { borderColor: colors.buttonText + '55' }]}
+                accessibilityLabel="Продолжить на браслете"
+              >
+                <Text style={[styles.continueBandText, { color: colors.buttonText }]}>⌚  Продолжить на браслете</Text>
+              </TouchableOpacity>
+            )}
           </TouchableOpacity>
         );
       })()}
@@ -436,6 +459,17 @@ export default function LibraryScreen({ navigation }) {
                 openBook(b);
               }}
             />
+            {bandOn && (
+              <MenuItem
+                colors={colors}
+                label="⌚  Читать на браслете"
+                onPress={() => {
+                  const b = menuBook;
+                  setMenuBook(null);
+                  openBook(b, true);
+                }}
+              />
+            )}
             <MenuItem
               colors={colors}
               label="✏️  Переименовать"
@@ -632,6 +666,10 @@ const styles = StyleSheet.create({
   progressBg: { height: 3, borderRadius: 2, marginTop: 10, overflow: 'hidden' },
   progressFg: { height: '100%' },
   menuBtn: { paddingHorizontal: 12, paddingVertical: 8 },
+  bandBtn: { paddingLeft: 10, paddingRight: 4, paddingVertical: 8, marginRight: 4 },
+  bandBtnText: { fontSize: 22, lineHeight: 26 },
+  continueBand: { marginTop: 12, borderWidth: 1, borderRadius: 10, paddingVertical: 9, alignItems: 'center' },
+  continueBandText: { fontSize: 14, fontWeight: '600' },
   menuBtnText: { fontSize: 26, fontWeight: '600', lineHeight: 26 },
 
   fab: {

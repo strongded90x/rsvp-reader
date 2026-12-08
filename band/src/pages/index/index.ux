@@ -1,16 +1,40 @@
 <template>
-  <div id="stage" class="page"
-       ontouchstart="touchStart" ontouchmove="touchMove" ontouchend="touchEnd" ontouchcancel="touchCancel">
-    <div class="row" if="{{ hasWord }}">
-      <text class="word" style="font-size: {{ size }}px;">{{ before }}</text>
-      <text class="word focus" style="font-size: {{ size }}px;">{{ focus }}</text>
-      <text class="word" style="font-size: {{ size }}px;">{{ after }}</text>
+  <div id="stage" class="page">
+    <div class="visual">
+      <div class="word-box" if="{{ readerOpen && mode === 'reader' }}">
+        <text class="word {{ fc }}">{{ before }}</text>
+        <text class="word focus {{ fc }}">{{ focus }}</text>
+        <text class="word {{ fc }}">{{ after }}</text>
+      </div>
+      <div class="word-box panel" if="{{ mode === 'speed' }}">
+        <text class="speed-value">{{ wpm }}</text>
+        <text class="speed-unit">{{ remaining ? 'слов/мин  ·  Старт через ' + remaining : 'слов/мин' }}</text>
+        <text class="speed-guide">←  −25     →  +25</text>
+      </div>
+      <div class="word-box panel" if="{{ mode === 'countdown' }}">
+        <text class="speed-value">{{ remaining }}</text>
+      </div>
+      <div class="word-box panel" if="{{ mode === 'select' }}">
+        <text class="context-line">{{ prev2 }}</text>
+        <text class="context-line">{{ prev1 }}</text>
+        <div class="selected-line">
+          <text class="context-text">{{ lineBefore }}</text>
+          <text class="context-text selected-word">{{ selected }}</text>
+          <text class="context-text">{{ lineAfter }}</text>
+        </div>
+        <text class="context-line">{{ next1 }}</text>
+        <text class="context-line">{{ next2 }}</text>
+      </div>
+      <div class="diag" if="{{ startupReady && !readerOpen }}">
+        <text class="diag-title">RSVP</text>
+        <text class="diag-text">{{ diag1 }}</text>
+        <text class="diag-text">{{ diag2 }}</text>
+        <text class="diag-text">свайп с края — выход</text>
+      </div>
     </div>
-    <div class="diag" if="{{ !hasWord }}">
-      <text class="diag-title">RSVP</text>
-      <text class="diag-text">{{ diag1 }}</text>
-      <text class="diag-text">{{ diag2 }}</text>
-    </div>
+    <!-- Keep the original touch target mounted when a hold opens the selector. -->
+    <div class="touch-surface" ontouchstart="touchStart" ontouchmove="touchMove"
+         ontouchend="touchEnd" ontouchcancel="touchCancel"></div>
   </div>
 </template>
 
@@ -19,8 +43,10 @@ import storage from '@system.storage'
 import interconnect from '@system.interconnect'
 import vibrator from '@system.vibrator'
 import brightness from '@system.brightness'
+import app from '@system.app'
+import { bookRows, findWord, moveWord } from '../../common/context'
 import {
-  displayWord, layoutWord, wordPieces, wordDuration, newBuffer, addChunk, trimBuffer, wordAt, bufferEnd
+  wordGroup, layoutWord, wordPieces, fontClass, wordDuration, newBuffer, addChunk, trimBuffer, wordAt, bufferEnd
 } from '../../common/rsvp'
 
 var STORE_KEY = 'rsvp-band-state'
@@ -29,6 +55,14 @@ var POS_EVERY_MS = 4000
 var RAMP = 5
 var TAP_SLOP = 14
 var SWIPE_MIN = 50
+var HOLD_MS = 500
+var DOUBLE_MS = 300
+var RESUME_MS = 3000
+var STICK_ZONE = 20
+// Выход: свайп вправо, начатый у левого края экрана. Системный «назад» на Band 10
+// не срабатывает, пока страница сама ловит касания, поэтому выходим сами.
+var EDGE_X = 36
+var EXIT_MIN = 60
 
 var conn = null
 var buf = null
@@ -46,13 +80,22 @@ var dErr = ''
 var helloTimer = null
 var helloTries = 0
 
+// Ширина строки учитывает скругления экрана по обе стороны от слова.
+var LINE = 440
+var MAX_FONT = 96
+var MIN_FONT = 18
+
 export default {
   private: {
-    hasWord: false,
+    readerOpen: false,
+    mode: 'reader',
+    prev2: '', prev1: '', lineBefore: '', selected: '', lineAfter: '', next1: '', next2: '',
+    remaining: 0,
+    startupReady: false,
     before: '',
     focus: '',
     after: '',
-    size: 40,
+    fc: 'f40',
     wpm: 300,
     playing: false,
     diag1: 'связь…',
@@ -66,15 +109,17 @@ export default {
     storage.get({
       key: STORE_KEY,
       success: function (data) {
-        if (!data || self.closed) return
+        if (!data || self.closed || buf) return
         try {
           var s = JSON.parse(data)
           buf = s.buf
+          self.readerOpen = !!buf
           idx = s.idx || 0
           self.wpm = s.wpm || 300
           self.render()
         } catch (e) {}
       },
+      complete: function () { if (!self.closed) self.startupReady = true }
     })
     this.connect()
   },
@@ -84,13 +129,21 @@ export default {
     this.render()
   },
 
+  // Если система всё же пришлёт «назад» (свайп или кнопка) — закрываемся, сохранив место
+  onBackPress() {
+    if (this.mode === 'reader') this.exitApp()
+    return true
+  },
+
   onHide() {
+    this.resetGestures()
     this.pause(false)
     this.save()
   },
 
   onDestroy() {
     this.closed = true
+    this.resetGestures()
     this.pause(false)
     this.save()
     if (helloTimer) clearInterval(helloTimer)
@@ -201,8 +254,11 @@ export default {
     if (m.t !== 'book' && m.sid && (!buf || m.sid !== buf.sid)) return
     if (m.t === 'book') {
       // Новая книга или новая позиция: начинаем буфер заново
+      this.resetGestures()
       this.stop()
       this.waiting = false
+      if (!buf || buf.id !== m.id) this.before = this.focus = this.after = ''
+      this.readerOpen = true
       buf = newBuffer(m)
       buf.sid = m.sid
       idx = m.idx || 0
@@ -214,12 +270,22 @@ export default {
     } else if (m.t === 'chunk') {
       var wasEmpty = !wordAt(buf, idx)
       if (addChunk(buf, m)) {
+        if (this.mode === 'select') this.loadContext(this.cursorIndex())
         if (wasEmpty) this.render()
         this.save()
-        if (this.waiting && wordAt(buf, idx + 1)) {
-          idx++
-          this.waiting = false
-          this.play()
+        if (this.waiting) {
+          // Ждали само слово — начинаем с него; иначе оно (вместе со знаками)
+          // уже было показано — продолжаем со следующего
+          var next = idx
+          if (!this.waitHere) {
+            var shown = wordGroup(buf, idx)
+            if (shown) next = shown.end + 1
+          }
+          if (wordAt(buf, next)) {
+            idx = next
+            this.waiting = this.waitHere = false
+            this.play()
+          }
         }
         if (this.autoplay && wordAt(buf, idx)) {
           this.autoplay = false
@@ -227,10 +293,12 @@ export default {
         } else if (wasEmpty && !this.playing) this.reportPosition()
       }
     } else if (m.t === 'play') {
+      this.resetGestures()
       if (typeof m.idx === 'number') idx = m.idx
       if (!wordAt(buf, idx)) this.autoplay = true
       else this.play()
     } else if (m.t === 'pause') {
+      this.resetGestures()
       this.pause(true)
       if (typeof m.idx === 'number') {
         idx = m.idx
@@ -246,6 +314,7 @@ export default {
   // --- чтение ------------------------------------------------------------------
 
   play() {
+    if (this.mode !== 'reader') return
     if (!buf || !wordAt(buf, idx)) return
     if (this.playing) return
     this.render()
@@ -279,23 +348,27 @@ export default {
 
   step() {
     var self = this
-    var w = wordAt(buf, idx)
-    if (!w) {
+    var g = wordGroup(buf, idx)
+    if (!g) {
       // Текст ещё не пришёл: ждём продолжение с телефона и сами продолжим
       self.stop()
-      self.waiting = true
+      self.waiting = self.waitHere = true
       self.requestMore(true)
       return
     }
-    var parts = wordPieces(displayWord(w))
+    // Слово показывается вместе с приклеенными знаками (g.start…g.end — одним показом);
+    // знак, которому не к кому приклеиться, пропускаем без задержки
+    var parts = g.text ? wordPieces(g.text, LINE, MIN_FONT) : ['']
     if (piece >= parts.length) piece = 0
-    var ms = wordDuration(w, self.wpm, !!buf.breaks[idx + 1])
-    // Длинное слово по частям: делим его время на части, но не меньше базового
-    if (parts.length > 1) ms = Math.max(Math.round(ms / parts.length), Math.round(60000 / self.wpm))
-    if (!displayWord(w)) ms = 0
-    if (ramp < RAMP) {
-      ms = ms * (1 + (RAMP - ramp) * 0.12)
-      ramp++
+    var ms = 0
+    if (g.text) {
+      ms = wordDuration(g.text, self.wpm, !!buf.breaks[g.end + 1])
+      // Длинное слово по частям: делим его время на части, но не меньше базового
+      if (parts.length > 1) ms = Math.max(Math.round(ms / parts.length), Math.round(60000 / self.wpm))
+      if (ramp < RAMP) {
+        ms = ms * (1 + (RAMP - ramp) * 0.12)
+        ramp++
+      }
     }
     timer = setTimeout(function () {
       if (!self.playing) return
@@ -306,17 +379,20 @@ export default {
         return
       }
       piece = 0
-      if (idx + 1 >= bufferEnd(buf)) {
-        if (buf.complete) self.finish()
-        else {
+      if (g.end + 1 >= bufferEnd(buf)) {
+        if (buf.complete) {
+          idx = g.end
+          self.finish()
+        } else {
           self.stop()
           self.waiting = true
+          self.waitHere = false
           self.save()
           self.requestMore(true)
         }
         return
       }
-      idx++
+      idx = g.end + 1
       self.requestMore(false)
       self.render()
       self.step()
@@ -357,7 +433,9 @@ export default {
     if (!buf || !buf.words.length) return
     this.waiting = false
     var target = Math.max(buf.base, Math.min(bufferEnd(buf) - 1, idx + delta))
-    idx = target
+    // Встаём на начало показа: «— Привет» начинается с тире
+    var g = wordGroup(buf, target)
+    idx = g && g.owner >= 0 ? g.start : target
     piece = 0
     ramp = Math.floor(RAMP / 2)
     this.render()
@@ -366,16 +444,16 @@ export default {
   },
 
   render() {
-    var w = wordAt(buf, idx)
-    var word = displayWord(w)
-    this.hasWord = !!word
-    if (!word) return
-    var parts = wordPieces(word)
-    var layout = layoutWord(parts[Math.min(piece, parts.length - 1)])
+    var g = wordGroup(buf, idx)
+    // При пустом буфере или знаке без слова оставляем последнее читаемое слово.
+    // Знаки сами по себе на экран не выходят — только вместе со словом.
+    if (!g || !g.text) return
+    var parts = wordPieces(g.text, LINE, MIN_FONT)
+    var layout = layoutWord(parts[Math.min(piece, parts.length - 1)], LINE, MAX_FONT)
     this.before = layout.before
     this.focus = layout.focus
     this.after = layout.after
-    this.size = layout.size
+    this.fc = fontClass(layout.size)
   },
 
   save() {
@@ -394,9 +472,118 @@ export default {
 
   // --- жесты -------------------------------------------------------------------
 
+  resetGestures() {
+    clearTimeout(this.holdTimer)
+    clearTimeout(this.tapTimer)
+    clearTimeout(this.countdownTimer)
+    clearInterval(this.stickTimer)
+    this.holdTimer = this.tapTimer = this.countdownTimer = this.stickTimer = null
+    this.remaining = 0
+    this.rows = this.cursor = null
+    touch = null
+    if (this.mode !== 'reader') this.keepOn(false)
+    this.mode = 'reader'
+  },
+
+  resumeReading() {
+    this.resetGestures()
+    piece = 0
+    if (wordAt(buf, idx)) this.play()
+    else if (buf) this.autoplay = true
+  },
+
+  openMode(mode) {
+    this.wasRunning = this.playing || this.waiting || this.autoplay
+    this.pause(false)
+    this.mode = mode
+    this.keepOn(true)
+  },
+
+  startCountdown() {
+    clearTimeout(this.countdownTimer)
+    var self = this
+    var deadline = Date.now() + RESUME_MS
+    function tick() {
+      var ms = deadline - Date.now()
+      if (ms <= 0) {
+        self.resumeReading()
+        return
+      }
+      self.remaining = Math.ceil(ms / 1000)
+      self.countdownTimer = setTimeout(tick, ms - (self.remaining - 1) * 1000)
+    }
+    tick()
+  },
+
+  loadContext(index) {
+    this.rows = bookRows(buf)
+    this.cursor = findWord(this.rows, index)
+    if (!this.cursor) return false
+    this.showContext()
+    return true
+  },
+
+  cursorIndex() {
+    return this.rows[this.cursor.row][this.cursor.col].index
+  },
+
+  showContext() {
+    var r = this.cursor.row
+    var c = this.cursor.col
+    var row = this.rows[r]
+    this.prev2 = rowText(this.rows[r - 2])
+    this.prev1 = rowText(this.rows[r - 1])
+    this.lineBefore = c ? rowText(row.slice(0, c)) + ' ' : ''
+    this.selected = row[c].text
+    this.lineAfter = c + 1 < row.length ? ' ' + rowText(row.slice(c + 1)) : ''
+    this.next1 = rowText(this.rows[r + 1])
+    this.next2 = rowText(this.rows[r + 2])
+  },
+
+  shiftCursor(horizontal, sign) {
+    var next = moveWord(this.rows, this.cursor, horizontal, sign)
+    if (next === this.cursor) return
+    this.cursor = next
+    this.showContext()
+  },
+
+  steer(dx, dy) {
+    // Строка повёрнута на 90°: вдоль текста движемся по оси Y браслета.
+    var along = Math.abs(dy) >= Math.abs(dx)
+    var distance = along ? dy : -dx
+    var dir = Math.abs(distance) < STICK_ZONE ? 0 : (distance > 0 ? 1 : -1)
+    var key = along ? dir : dir * 2
+    if (key === touch.direction) return
+    clearInterval(this.stickTimer)
+    touch.direction = key
+    if (!dir) return
+    this.shiftCursor(along, dir)
+    var self = this
+    this.stickTimer = setInterval(function () {
+      self.shiftCursor(along, dir)
+    }, 240)
+  },
+
   touchStart(evt) {
     var p = pointOf(evt)
-    if (p) touch = { x: p.clientX, y: p.clientY, lx: p.clientX, ly: p.clientY, t: Date.now() }
+    if (!p || touch || this.mode === 'countdown') return
+    var second = !!this.tapTimer
+    clearTimeout(this.tapTimer)
+    this.tapTimer = null
+    touch = { x: p.clientX, y: p.clientY, lx: p.clientX, ly: p.clientY,
+      t: Date.now(), second: second, moved: false, direction: 0 }
+    if (this.mode === 'speed') {
+      clearTimeout(this.countdownTimer)
+      this.remaining = 0
+      return
+    }
+    if (!buf || !buf.words.length) return
+    var self = this
+    this.holdTimer = setTimeout(function () {
+      if (!touch || touch.moved || !self.loadContext(idx)) return
+      self.openMode('select')
+      try { vibrator.vibrate({ mode: 'short' }) } catch (e) {}
+    }, HOLD_MS)
   },
 
   touchMove(evt) {
@@ -404,27 +591,94 @@ export default {
     if (p && touch) {
       touch.lx = p.clientX
       touch.ly = p.clientY
+      var dx = touch.lx - touch.x
+      var dy = touch.ly - touch.y
+      if (Math.max(Math.abs(dx), Math.abs(dy)) > TAP_SLOP) {
+        touch.moved = true
+        clearTimeout(this.holdTimer)
+      }
+      if (this.mode === 'select') this.steer(dx, dy)
+      // Решаем уже на ходу: конец жеста система может забрать себе
+      if (this.mode === 'reader' && this.isExitSwipe(touch)) this.exitApp()
+    }
+  },
+
+  isExitSwipe(t) {
+    var dx = t.lx - t.x
+    var dy = t.ly - t.y
+    return t.x <= EDGE_X && dx >= EXIT_MIN && dx > Math.abs(dy) * 1.5
+  },
+
+  exitApp() {
+    if (this.exiting) return
+    this.exiting = true
+    this.resetGestures()
+    this.pause(false)
+    this.save()
+    try { vibrator.vibrate({ mode: 'short' }) } catch (e) {}
+    try {
+      app.terminate()
+    } catch (e) {
+      try { if (this.$app && this.$app.exit) this.$app.exit() } catch (e2) {}
     }
   },
 
   touchCancel() {
+    clearTimeout(this.holdTimer)
     touch = null
+    if (this.mode === 'speed') this.startCountdown()
+    if (this.mode === 'select') {
+      if (this.wasRunning) this.resumeReading()
+      else this.resetGestures()
+    }
   },
 
   touchEnd(evt) {
     if (!touch) return
+    clearTimeout(this.holdTimer)
     var p = pointOf(evt)
-    var dx = (p ? p.clientX : touch.lx) - touch.x
-    var dy = (p ? p.clientY : touch.ly) - touch.y
+    if (p) {
+      touch.lx = p.clientX
+      touch.ly = p.clientY
+    }
+    var dx = touch.lx - touch.x
+    var dy = touch.ly - touch.y
     var held = Date.now() - touch.t
+    var second = touch.second
+    var moved = touch.moved
+    var exit = this.isExitSwipe(touch)
     touch = null
-    if (Math.abs(dx) <= TAP_SLOP && Math.abs(dy) <= TAP_SLOP && held < 500) {
-      if (this.playing || this.waiting || this.autoplay) this.pause(false)
-      else this.play()
+    if (this.mode === 'select') {
+      idx = this.cursorIndex()
+      clearInterval(this.stickTimer)
+      this.mode = 'countdown'
+      this.save()
+      this.reportPosition()
+      this.startCountdown()
       return
     }
-    if (Math.abs(dx) >= SWIPE_MIN && Math.abs(dx) > Math.abs(dy)) {
-      this.setWpm(this.wpm + (dx > 0 ? 25 : -25))
+    if (this.mode === 'speed') {
+      var delta = Math.abs(dx) >= Math.abs(dy) ? -dx : dy
+      if (Math.abs(delta) >= SWIPE_MIN) this.setWpm(this.wpm + (delta > 0 ? 25 : -25))
+      this.startCountdown()
+      return
+    }
+    if (exit) {
+      this.exitApp()
+      return
+    }
+    if (!moved && Math.max(Math.abs(dx), Math.abs(dy)) <= TAP_SLOP && held < HOLD_MS && buf) {
+      if (second) {
+        this.openMode('speed')
+        this.startCountdown()
+      } else {
+        var self = this
+        this.tapTimer = setTimeout(function () {
+          self.tapTimer = null
+          if (self.playing || self.waiting || self.autoplay) self.pause(false)
+          else self.play()
+        }, DOUBLE_MS)
+      }
       return
     }
     if (Math.abs(dy) >= SWIPE_MIN && Math.abs(dy) > Math.abs(dx)) {
@@ -446,26 +700,88 @@ function pointOf(evt) {
   var list = (evt.changedTouches && evt.changedTouches.length ? evt.changedTouches : evt.touches) || []
   return list.length ? list[0] : null
 }
+
+function rowText(row) {
+  return row ? row.map(function (cell) { return cell.text }).join(' ') : ''
+}
 </script>
 
 <style>
 .page {
   width: 212px;
   height: 520px;
+  overflow: hidden;
   align-items: center;
   justify-content: center;
   background-color: #000000;
 }
 
-.row {
-  width: 520px;
-  height: 160px;
-  flex-shrink: 0;
+.visual {
+  width: 212px;
+  height: 520px;
+  overflow: hidden;
+  align-items: center;
+  justify-content: center;
+}
+
+.touch-surface {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 212px;
+  height: 520px;
+}
+
+/* До поворота правый край строки совпадает с краем страницы (-268 + 480 = 212).
+   После поворота строка занимает x=36…176, y=20…500. Обе геометрии оставляют
+   справа нулевой запас для прокрутки страницы. */
+.word-box {
+  position: absolute;
+  left: -268px;
+  top: 296px;
+  width: 480px;
+  height: 140px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
   transform: rotate(90deg);
+  transform-origin: 360px 84px;
 }
+
+.f14 { font-size: 14px; }
+
+.panel { flex-direction: column; }
+.speed-value { font-size: 64px; font-weight: bold; color: #ffffff; }
+.speed-unit { font-size: 24px; color: #c4c4c4; }
+.speed-guide { font-size: 22px; color: #c4c4c4; }
+.context-line {
+  width: 400px;
+  height: 26px;
+  font-size: 22px;
+  color: #c4c4c4;
+  lines: 1;
+}
+.selected-line { width: 400px; height: 28px; flex-direction: row; align-items: center; }
+.context-text { font-size: 22px; lines: 1; color: #eeeeee; }
+.selected-word { color: #ff5a5a; font-weight: bold; }
+.f16 { font-size: 16px; }
+.f18 { font-size: 18px; }
+.f20 { font-size: 20px; }
+.f22 { font-size: 22px; }
+.f24 { font-size: 24px; }
+.f28 { font-size: 28px; }
+.f32 { font-size: 32px; }
+.f36 { font-size: 36px; }
+.f40 { font-size: 40px; }
+.f44 { font-size: 44px; }
+.f48 { font-size: 48px; }
+.f54 { font-size: 54px; }
+.f60 { font-size: 60px; }
+.f66 { font-size: 66px; }
+.f72 { font-size: 72px; }
+.f80 { font-size: 80px; }
+.f88 { font-size: 88px; }
+.f96 { font-size: 96px; }
 
 .word {
   color: #f2f2ef;

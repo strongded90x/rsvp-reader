@@ -35,7 +35,7 @@ import {
   getStats,
   dayKey,
 } from '../storage/stats';
-import { getFocusIndex, lastLE, chunkEnd, phraseFocusIndex, phraseDuration } from '../utils/rsvp';
+import { getFocusIndex, lastLE, phraseAt, phraseFocusIndex, phraseDuration } from '../utils/rsvp';
 import bandAPI from '../band/native';
 import { createBandReader } from '../band/bridge';
 import { useSwipe } from '../utils/useSwipe';
@@ -57,7 +57,7 @@ function charWidth(ch) {
 }
 
 export default function ReaderScreen({ route, navigation }) {
-  const { book } = route.params;
+  const { book, band: openOnBand } = route.params;
   const { colors, settings, setWpm, fontFamily, setSetting } = useThemeMode();
   const { wpm, fontSize, showFocusLetter, countdown: useCountdown, rampUp } = settings;
   // Текст вокруг слова: 'off' — скрыт, 'pause' — только на паузе, 'always' — и во время чтения
@@ -78,6 +78,7 @@ export default function ReaderScreen({ route, navigation }) {
   const [stageWidth, setStageWidth] = useState(0);
 
   const bandRef = useRef(null);
+  const bandAutoRef = useRef(false); // открыли кнопкой ⌚ — запуск на браслете уже сделан
   const [bandActive, setBandActive] = useState(false);
   const contentRef = useRef(null);
   const idxRef = useRef(0);
@@ -275,13 +276,12 @@ export default function ReaderScreen({ route, navigation }) {
     const data = contentRef.current;
     if (!data || modeRef.current !== 'playing') return;
     const i = idxRef.current;
-    const end = chunkEnd(data.words, data.breaks, i, chunkRef.current);
-    let ms = phraseDuration({
-      words: data.words.slice(i, end),
-      wpm: wpmRef.current,
-      nextIsParagraphStart: data.breaks.has(end),
-    });
-    if (rampRef.current < RAMP_WORDS) {
+    // Слова показываются вместе с приклеенными знаками; знак без слова — пропускается без паузы
+    const { end, parts } = phraseAt(data.words, data.breaks, i, chunkRef.current);
+    let ms = parts.length
+      ? phraseDuration({ words: parts, wpm: wpmRef.current, nextIsParagraphStart: data.breaks.has(end) })
+      : 0;
+    if (parts.length && rampRef.current < RAMP_WORDS) {
       ms *= 1 + (RAMP_WORDS - rampRef.current) * 0.12;
       rampRef.current++;
     }
@@ -398,6 +398,14 @@ export default function ReaderScreen({ route, navigation }) {
 
   useEffect(() => () => clearTimers(), []);
 
+  // Открыли из библиотеки кнопкой ⌚: как только текст загружен и мост к браслету создан
+  // (эффект выше в этом же коммите), сразу продолжаем книгу на браслете
+  useEffect(() => {
+    if (!openOnBand || bandAutoRef.current || !content || !bandRef.current) return;
+    bandAutoRef.current = true;
+    start();
+  }, [openOnBand, content, start]);
+
   // --- Тренировка: каждую минуту чтения +10 слов/мин ---
   useEffect(() => {
     if (!trainer || mode !== 'playing') return undefined;
@@ -497,8 +505,11 @@ export default function ReaderScreen({ route, navigation }) {
 
   // --- Производные данные ---
   const total = content?.words.length || 0;
-  const phraseEnd = content ? chunkEnd(content.words, content.breaks, idx, bandActive ? 1 : chunkSize) : idx + 1;
-  const currentWord = content ? content.words.slice(idx, phraseEnd).join(' ') : '';
+  // Знаки препинания — только вместе со словом: «— Привет,», «ушёл...» (отдельно не показываются)
+  const phrase = content ? phraseAt(content.words, content.breaks, idx, bandActive ? 1 : chunkSize) : null;
+  const phraseStart = phrase ? phrase.start : idx;
+  const phraseEnd = phrase ? phrase.end : idx + 1;
+  const currentWord = phrase ? phrase.text : '';
   const chapterIdx = useMemo(() => {
     if (!content?.chapters.length) return -1;
     return lastLE(
@@ -596,6 +607,7 @@ export default function ReaderScreen({ route, navigation }) {
                 key={paused ? 'paused' : 'live'}
                 content={content}
                 idx={idx}
+                hlStart={phraseStart}
                 hlEnd={phraseEnd}
                 colors={colors}
                 live={!paused}
@@ -851,7 +863,7 @@ function contextRange(content, idx) {
   return [start, Math.max(end, Math.min(content.words.length, idx + 1))];
 }
 
-function ContextView({ content, idx, hlEnd, colors, onPick, live }) {
+function ContextView({ content, idx, hlStart, hlEnd, colors, onPick, live }) {
   const rangeRef = useRef(null);
   let range = rangeRef.current;
   // Пересчитываем окно только когда текущее слово из него вышло (или в начале)
@@ -861,6 +873,8 @@ function ContextView({ content, idx, hlEnd, colors, onPick, live }) {
   }
   const [from, to] = range;
   const hl = Math.min(hlEnd || idx + 1, to);
+  // Подсвечиваем весь показ — вместе с приклеенным спереди знаком («— Привет»)
+  const hs = Math.max(from, Math.min(hlStart ?? idx, idx));
 
   const scrollRef = useRef(null);
   const heightRef = useRef(0);
@@ -901,14 +915,14 @@ function ContextView({ content, idx, hlEnd, colors, onPick, live }) {
 
   let body;
   if (live) {
-    const sepBefore = idx > from ? (content.breaks.has(idx) ? '\n\n' : ' ') : '';
+    const sepBefore = hs > from ? (content.breaks.has(hs) ?'\n\n' : ' ') : '';
     const sepAfter = hl < to ? (content.breaks.has(hl) ? '\n\n' : ' ') : '';
     body = (
       <Text style={[styles.contextText, { color: colors.textMuted }]}>
-        {join(from, idx)}
+        {join(from, hs)}
         {sepBefore}
         <Text style={{ backgroundColor: colors.accentSoft, color: colors.accent, fontWeight: '700' }}>
-          {join(idx, hl)}
+          {join(hs, hl)}
         </Text>
         {sepAfter}
         {join(hl, to)}
@@ -918,7 +932,7 @@ function ContextView({ content, idx, hlEnd, colors, onPick, live }) {
     const parts = [];
     for (let i = from; i < to; i++) {
       if (i > from) parts.push(content.breaks.has(i) ? '\n\n' : ' ');
-      const current = i >= idx && i < hl;
+      const current = i >= hs && i < hl;
       parts.push(
         <Text
           key={i}
