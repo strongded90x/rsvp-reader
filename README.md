@@ -1,110 +1,164 @@
-<div align="center">
-  <img src="assets/icon.png" width="120" alt="RSVP Reader logo" />
+<p align="center">
+  <img src="docs/brand/hero.png" alt="RSVP Reader — слева путь взгляда по строкам при обычном чтении, справа слова, выровненные по одной красной опорной букве" width="100%" />
+</p>
 
-  <h1>RSVP Reader</h1>
+<h3 align="center">Читайте в 2–3 раза быстрее: по одному слову, в одной точке экрана.<br/>На телефоне и на запястье.</h3>
 
-  <p><b>Читайте книги в 2–3 раза быстрее</b><br/>
-  Слова показываются по одному в центре экрана, с подсветкой опорной буквы.</p>
+<p align="center">
+  <img alt="Android" src="https://img.shields.io/badge/Android-1A1A1A?style=for-the-badge&logo=android&logoColor=FF5A5A&labelColor=0B0B0B" />
+  <img alt="Xiaomi Smart Band 10" src="https://img.shields.io/badge/Xiaomi%20Smart%20Band%2010-1A1A1A?style=for-the-badge&logo=xiaomi&logoColor=FF5A5A&labelColor=0B0B0B" />
+  <img alt="Expo SDK 54" src="https://img.shields.io/badge/Expo-SDK%2054-1A1A1A?style=for-the-badge&logo=expo&logoColor=F2F2EF&labelColor=0B0B0B" />
+  <img alt="React Native 0.81" src="https://img.shields.io/badge/React%20Native-0.81-1A1A1A?style=for-the-badge&logo=react&logoColor=F2F2EF&labelColor=0B0B0B" />
+  <img alt="MIT" src="https://img.shields.io/badge/license-MIT-1A1A1A?style=for-the-badge&labelColor=0B0B0B" />
+</p>
 
-  <p>
-    <a href="#русский">🇷🇺 Русский</a> &nbsp;·&nbsp;
-    <a href="#english">🇬🇧 English</a>
-  </p>
+<p align="center">
+  <a href="#почему-это-быстрее"><b>Как это работает</b></a> &nbsp;·&nbsp;
+  <a href="#возможности"><b>Возможности</b></a> &nbsp;·&nbsp;
+  <a href="#браслет-xiaomi-smart-band-10"><b>Браслет</b></a> &nbsp;·&nbsp;
+  <a href="#установка"><b>Установка</b></a> &nbsp;·&nbsp;
+  <a href="README.en.md"><b>English</b></a>
+</p>
 
-  <p>
-    <img alt="Expo SDK" src="https://img.shields.io/badge/Expo-SDK%2054-000020?logo=expo" />
-    <img alt="React Native" src="https://img.shields.io/badge/React%20Native-0.81-61DAFB?logo=react" />
-    <img alt="Platform" src="https://img.shields.io/badge/platform-Android%20%7C%20iOS-lightgrey" />
-    <img alt="License" src="https://img.shields.io/badge/license-MIT-green" />
-  </p>
-</div>
+<br/>
 
----
+<p align="center">
+  <img src="docs/brand/reading.gif" alt="Анимация: слова сменяются в одной точке, опорная буква красная, тире и запятые показываются вместе со словом" width="760" />
+</p>
 
-## Русский
+<br/>
+
+## Почему это быстрее
+
+При обычном чтении взгляд прыгает по строке 4–5 раз, иногда возвращается назад и в конце каждой строки делает длинный скачок к следующей. **RSVP** (Rapid Serial Visual Presentation) убирает эти скачки: слова приходят сами, по одному, в одну и ту же точку. Привычные 200–250 слов в минуту превращаются в 400–600 без потери смысла.
 
 <table>
   <tr>
-    <td><img src="docs/library.png" alt="Library" width="240" /></td>
-    <td><img src="docs/reader.png" alt="Reader" width="240" /></td>
-    <td><img src="docs/settings.png" alt="Settings" width="240" /></td>
-  </tr>
-  <tr>
-    <td align="center"><b>Библиотека</b></td>
-    <td align="center"><b>Читалка</b></td>
-    <td align="center"><b>Настройки</b></td>
+    <td width="33%" valign="top">
+      <h3>◉&nbsp; Одна точка</h3>
+      Красная <b>опорная буква</b> стоит на одном месте у каждого слова. Глаз смотрит в неё и не двигается, мозг сам дочитывает слово целиком.
+    </td>
+    <td width="33%" valign="top">
+      <h3>◷&nbsp; Живой ритм</h3>
+      У длинных слов, цифр, запятых, точек и концов абзацев своя пауза. После остановки текст плавно разгоняется. Знаки препинания показываются <b>только вместе со словом</b>.
+    </td>
+    <td width="33%" valign="top">
+      <h3>⌚&nbsp; На запястье</h3>
+      Книга продолжается на <b>Xiaomi Smart Band 10</b>: слово идёт вдоль экрана браслета, место и скорость синхронизируются с телефоном.
+    </td>
   </tr>
 </table>
 
-### Что такое RSVP
+<p align="center">
+  <img src="docs/brand/showcase.png" alt="Три экрана: библиотека, читалка со словом «экрану —» и текстом вокруг, статистика и настройки" width="100%" />
+</p>
 
-**RSVP** (Rapid Serial Visual Presentation) — метод чтения, при котором слова показываются по одному в одной и той же точке экрана. Глаз не двигается по строкам — это и есть основной источник усталости при обычном чтении. Скорость поднимается с привычных 200–250 WPM до 400–600 WPM без потери понимания.
+## Возможности
 
-Красная буква в центре каждого слова — **точка фиксации взгляда**. Якорные линии сверху и снизу помогают её находить. Это не выдумка — методика основана на исследованиях Spritz Inc., и в её основе — то, как устроена работа сетчатки человеческого глаза.
+<table>
+<tr>
+<td width="50%" valign="top">
 
-Проект вдохновлён [rsvpnano](https://github.com/ionutdecebal/rsvpnano) — миниатюрным железным reader-устройством на ESP32.
+**⚡ Чтение**
+- Опорная буква в одной точке, якорные линии с засечками
+- По **1–3 слова** за раз; фраза не перескакивает через конец предложения
+- Скорость **100–1000** слов/мин, пресеты и кнопки ±25 прямо в читалке
+- Тренировка: каждую минуту чтения +10 слов/мин
+- Отсчёт 3-2-1 и плавный разгон после паузы (оба отключаются)
+- **Текст вокруг слова** на паузе или всегда; тап по слову — перейти к нему
+- Жесты: ← → ±10 слов, ↑ ↓ по абзацам, тап — пуск и пауза
 
-### Возможности
+</td>
+<td width="50%" valign="top">
 
-- 📖 **Форматы:** TXT, EPUB, FB2, FB2.ZIP, PDF (с текстовым слоем) — всё разбирается на чистом JS, без нативных модулей
-- 🔤 **Кодировки:** UTF-8, UTF-16, windows-1251, KOI8-R — старые русские TXT/FB2 открываются без «кракозябр»
-- 📋 **Вставка текста** — статья, письмо, конспект прямо из буфера обмена
-- 🔗 **Статьи по ссылке** — вставьте адрес страницы: приложение скачает её и вытащит основной текст (как «режим чтения»), прямые ссылки на PDF/EPUB/FB2 тоже работают
-- 🖼 **Обложки** из EPUB и FB2, для остальных — цветная плашка с инициалами
-- 🔠 **По 1–3 слова за раз** — фразы не перескакивают через конец предложения
-- 🏋 **Тренировка скорости:** каждую минуту чтения +10 слов/мин
-- 🎯 **Цель на день** с прогрессом прямо в библиотеке
-- 📲 **«Открыть с помощью…»** — книги из Telegram или файлового менеджера открываются сразу в читалке
-- ⚡ **RSVP-чтение:** опорная буква всегда в одной точке экрана, засечки на якорных линиях, длинные слова ужимаются
-- 🎯 **Умный тайминг:** длинные слова, цифры, запятые, конец предложения и абзаца — каждому своя пауза
-- 🚀 **Плавный разгон** после паузы и отсчёт 3-2-1 (оба отключаются)
-- 👀 **Контекст на паузе:** абзац вокруг слова, тап по любому слову — перейти к нему
-- 🗂 **Оглавление и перемотка:** главы из EPUB/FB2, закладок PDF и строк «Глава N» в TXT, ползунок по всей книге
-- 🎚️ **Скорость 100–1000 WPM** + пресеты, кнопки ±25 прямо в читалке
-- 📊 **Прогресс по каждой книге** с автосохранением, оценкой времени до конца и отметкой «прочитана»
-- 📚 **Библиотека:** поиск, переименование, удаление, «Продолжить чтение»
-- 🌓 **Темы:** светлая / сепия / тёмная / как в системе; три гарнитуры
-- 📈 **Статистика:** слова за сегодня, серия дней подряд 🔥, график за неделю, средняя скорость, дочитанные книги
-- 🤚 **Жесты:** свайп влево/вправо — ±10 слов, вверх/вниз — по абзацам, тап — пуск/пауза
-- 💡 **Экран не гаснет** во время чтения, пауза и сохранение при сворачивании
-- ⚡ **Кэш разобранных книг** — большая книга открывается мгновенно со второго раза
-- 🌐 **Работает и в браузере** (`npm run web`, книги хранятся в IndexedDB)
+**📚 Книги**
+- **TXT, EPUB, FB2, FB2.ZIP, PDF**: всё разбирается на чистом JS
+- Кодировки UTF-8/16, windows-1251, KOI8-R: старые русские файлы без «кракозябр»
+- **Статьи по ссылке** в режиме чтения; вставка текста из буфера
+- «Открыть с помощью…» из Telegram и файлового менеджера
+- Обложки из EPUB/FB2, оглавление, ползунок по всей книге
+- Кэш разбора: большая книга со второго раза открывается мгновенно
 
-### Запуск проекта
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
 
-#### Что нужно
+**🔥 Привычка**
+- Цель на день с прогрессом прямо в библиотеке
+- Серия дней подряд, график за неделю, средняя скорость
+- Прогресс по каждой книге, время до конца, отметка «прочитана»
 
-- **Node.js 20+** ([скачать](https://nodejs.org/))
-- **Expo Go** на телефоне (бесплатно в App Store / Google Play) — для разработки
-- **Аккаунт на [expo.dev](https://expo.dev)** — для сборки APK/IPA через EAS
+</td>
+<td width="50%" valign="top">
 
-#### Установка
+**🌓 Удобство**
+- Темы: светлая, сепия, тёмная, как в системе; три гарнитуры
+- Экран не гаснет во время чтения; при сворачивании ставится пауза
+- Всё хранится **только на устройстве**, без облака и аккаунтов
+- Работает и в браузере (`npm run web`, книги в IndexedDB)
+
+</td>
+</tr>
+</table>
+
+## Браслет Xiaomi Smart Band 10
+
+<p align="center">
+  <img src="docs/brand/band.png" alt="Xiaomi Smart Band 10 со словом «строкам —» вдоль экрана" width="100%" />
+</p>
+
+Нажмите ⌚ у книги в библиотеке, и чтение продолжится на браслете с того же места. Слово идёт вдоль длинной стороны экрана, кегль подстраивается под длину слова. Темп задаёт браслет, телефон каждые 4 секунды получает позицию, а скорость и пауза синхронизируются в обе стороны. Если связь пропадёт, браслет дочитает полученный фрагмент.
+
+| На браслете | Что происходит |
+|---|---|
+| **Тап** | пуск и пауза |
+| **Удержание** | отрывок текста; пальцем выбрать слово, после отсчёта 3-2-1 чтение продолжится с него |
+| **Двойной тап** | скорость: вправо +25, влево −25 слов/мин |
+| **Свайп от левого края** | выход с сохранением места |
+
+Проверено на Smart Band 10 (глобальная прошивка 3.2.7) с Mi Fitness (мод m0tral 3.52.0i) и Notify for Xiaomi 24.1.0.
+
+<details>
+<summary><b>Как установить приложение на браслет</b></summary>
+
+<br/>
+
+1. Поставьте RSVP Reader **1.3.1+** поверх предыдущей версии: `adb install -r …`, чтобы сохранить библиотеку.
+2. Notify должен знать актуальный ключ браслета. Mi Fitness → Профиль → «Об этом приложении» → 10 нажатий на логотип (журнал выгрузится в `Download/wearablelog`). Затем в Notify: профиль браслета → «Перепривязать часы» → «Импортировать файл» → папка `wearablelog`. Разрешения Mi Fitness **не отбирайте**: он нужен для связи.
+3. К браслету одновременно подключается только одно приложение, поэтому на время установки отключите Mi Fitness: `adb shell pm disable-user --user 0 com.xiaomi.wearable`. Привязка и данные не удаляются.
+4. В Notify: «Устройство» → «Инструменты» → «Стороннее приложение» → кнопка загрузки → файл `.rpk`. Дождитесь «Действительный файл приложения!» → «Установить» → «Обновление завершено».
+5. Верните Mi Fitness: `adb shell pm enable com.xiaomi.wearable`, затем `adb shell cmd notification allow_listener com.xiaomi.wearable/com.xiaomi.wearable.home.devices.ble.sync.NotifySyncService`. Остановите Notify и откройте Mi Fitness.
+6. В RSVP Reader: **Настройки → Браслет Xiaomi → Читать и на браслете → Проверить связь**. Должно появиться «Доступ разрешён. RSVP установлен.»
+
+Шаги 3–5 автоматизирует `scripts/install-rpk-notify.sh`. Пока текста нет, на браслете видна строка диагностики: состояние связи, число полученных сообщений и код последней ошибки.
+
+</details>
+
+## Установка
 
 ```bash
 git clone https://github.com/strongded90x/rsvp-reader.git
 cd rsvp-reader
 npm install
-npx expo start
+npx expo start          # QR-код → Expo Go на телефоне (одна Wi-Fi сеть или --tunnel)
 ```
 
-В терминале появится QR-код. Откройте Expo Go на телефоне → отсканируйте → приложение запустится.
+<details>
+<summary><b>Сборка APK для Android</b></summary>
 
-> ⚠️ Телефон и компьютер должны быть в одной Wi-Fi сети. Если не подключается — попробуйте `npx expo start --tunnel`.
-
-#### Сборка APK для Android
+<br/>
 
 **В облаке (EAS):**
 
 ```bash
 npm install -g eas-cli
 eas login
-eas init            # один раз — привязать проект к аккаунту expo.dev
+eas init            # один раз: привязать проект к аккаунту expo.dev
 eas build --platform android --profile preview
 ```
 
-Через ~15 минут на email придёт ссылка на готовый `.apk`. Установите на телефон, разрешив установку из неизвестных источников.
-
-**Локально** (нужны Android SDK и JDK 17+):
+**Локально** (Android SDK и JDK 17+):
 
 ```bash
 npx expo prebuild --platform android
@@ -112,211 +166,94 @@ cd android && ./gradlew assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-Release-сборка подписывается постоянным ключом из папки `keystore/` (её нет в git — храните копию в надёжном месте, без неё обновления не встанут поверх). Ключ подключает плагин `plugins/withReleaseSigning.js`; если папки нет, используется отладочная подпись.
+Release-сборка подписывается постоянным ключом из папки `keystore/`. Её нет в git: храните копию в надёжном месте, без неё обновления не встанут поверх. Ключ подключает плагин `plugins/withReleaseSigning.js`, а если папки нет, используется отладочная подпись. На Windows путь к проекту должен быть коротким (например, `C:/Users/<вы>/rsvp-build`), иначе сборка C++ упадёт на ограничении в 260 символов.
 
-> На Windows путь к проекту должен быть коротким (например `C:/Users/<вы>/rsvp-build`), иначе сборка C++ упадёт на ограничении в 260 символов.
+Если менялся только JavaScript, APK можно выпустить без Gradle. Для этого `scripts/repack-apk.py` подменяет JS-бандл в прошлой сборке (порядок шагов описан в `CLAUDE.md`).
 
-#### Сборка для iOS
+**iOS:** `eas build --platform ios --profile preview` (нужен аккаунт Apple Developer).
 
-Требуется Apple Developer аккаунт ($99/год):
+</details>
+
+<details>
+<summary><b>Сборка приложения для браслета</b></summary>
+
+<br/>
+
+Для Android с поддержкой браслета извлеките `classes.jar` из Xiaomi `xms-wearable-lib_1.4_release.aar` и сохраните его как `modules/band-bridge/android/libs/xms-wearable.jar` до сборки. SDK не входит в репозиторий; без него собирается обычная телефонная читалка. APK и RPK подписывайте **одним** сертификатом, иначе Mi Fitness откажет.
 
 ```bash
-eas build --platform ios --profile preview
+cd band
+npm ci
+npm test                       # тесты логики браслета и телефона
+npm run build:plain && node tools/serve.mjs
+# стенд с виртуальным телефоном: http://localhost:5173/test/harness/index.html?sim
+npm run build                  # band/dist/*.rpk с байткодом JSC — именно его ставить на браслет
 ```
 
-### Браслет
+</details>
 
-RSVP для Xiaomi Smart Band 10 показывает слово вдоль длинной стороны дисплея. Поверните запястье так, чтобы строка читалась слева направо. Размер шрифта зависит от длины слова. На паузе слово остаётся на экране. До загрузки книги экран чёрный.
+## Под капотом
 
-Проверено на Xiaomi Smart Band 10 (глобальная прошивка 3.2.7) с Mi Fitness мод от m0tral (3.52.0i) и Notify for Xiaomi 24.1.0.
+- **Свои парсеры на чистом JS**, без нативных модулей: потоковый разбор HTML/XML, EPUB, FB2, а для **PDF** — потоки объектов, Flate/LZW/ASCII85, ToUnicode, кириллица из LaTeX, раскладка строк по координатам, склейка переносов, главы из закладок. Не откроются только сканы без текстового слоя и зашифрованные PDF, и приложение честно об этом скажет.
+- **Одна логика показа в двух копиях**, для телефона и для браслета: опорная буква, длительность показа, склейка знаков препинания со словом. Обе покрыты тестами (`band/test/`).
+- **Протокол телефон ⇄ браслет**: сессии, куски по 200 слов, позиция, пауза, скорость. Мост к Xiaomi Wearable SDK — Expo-модуль на Kotlin (`modules/band-bridge`).
 
-1. Установите APK RSVP Reader 1.3.1+ поверх предыдущей версии (`adb install -r …`, чтобы сохранить библиотеку).
-2. **Установка RPK через Notify for Xiaomi.** Notify должен знать актуальный ключ браслета: Mi Fitness → Профиль → «Об этом приложении» → 10 нажатий на логотип (журнал выгрузится в `Download/wearablelog`), затем в Notify: профиль браслета → «Перепривязать часы» → «Импортировать файл» → папка `wearablelog`. Разрешения Mi Fitness при этом **не отбирайте** — он нужен для связи.
-3. Подключиться к браслету одновременно может только одно приложение, поэтому на время установки Mi Fitness нужно отключить: `adb shell pm disable-user --user 0 com.xiaomi.wearable` (привязка браслета и данные не удаляются).
-4. В Notify: «Устройство» → «Инструменты» → «Стороннее приложение» → кнопка загрузки → файл `com.umidjon.rsvpreader.debug.<версия>.rpk` → «Установить» (≈ секунда, «Обновление завершено»).
-5. Верните Mi Fitness: `adb shell pm enable com.xiaomi.wearable`, затем `adb shell cmd notification allow_listener com.xiaomi.wearable/com.xiaomi.wearable.home.devices.ble.sync.NotifySyncService`, остановите Notify и откройте Mi Fitness.
-6. В RSVP Reader: **Настройки → Браслет Xiaomi** → **Читать и на браслете** → **Проверить связь** (должно быть «Доступ разрешён. RSVP установлен.»).
-7. Откройте книгу и нажмите ▶ — RSVP откроется на браслете сам. Темп задаёт браслет, телефон получает позицию каждые 4 секунды и при паузе; скорость и пауза синхронизируются в обе стороны. Если связь пропадёт, браслет дочитает полученный фрагмент.
-
-Пока текста нет, на браслете видна строка диагностики: состояние связи, сколько сообщений получено и код последней ошибки отправки.
-
-**Важно про протокол:** `connect.send({ data })` на браслете должен получать **объект** (как в демо Xiaomi). Строку браслет молча не отправляет — именно на этом связь поначалу «молчала».
-
-Тап по дисплею переключает чтение и паузу. Если держать браслет в обычной портретной ориентации, свайп вверх или вниз перемещает на десять слов, вправо или влево меняет скорость на 25 слов/мин.
-
-**Сборка из исходников.** Для Android с поддержкой браслета извлеките `classes.jar` из Xiaomi `xms-wearable-lib_1.4_release.aar` и сохраните как `modules/band-bridge/android/libs/xms-wearable.jar` до сборки. Этот SDK не входит в Git. Без него собирается телефонная читалка. Подпишите APK и RPK одним сертификатом. В каталоге `band` установите зависимости командой `npm ci`, запустите `npm test`. Для стенда выполните `npm run build:plain` и `node tools/serve.mjs`, откройте `http://localhost:5173/test/harness/index.html?sim`. Перед установкой на браслет выполните `npm run build`, чтобы получить RPK с байткодом JSC в `band/dist`.
-
-### Структура проекта
+<details>
+<summary><b>Структура проекта</b></summary>
 
 ```
 rsvp-reader/
-├── App.js                       # Точка входа: навигация + тема
-├── app.json                     # Конфиг Expo (имя, иконка, package, «Открыть с помощью»)
-├── eas.json                     # Конфиг EAS Build
-├── assets/                      # Иконки приложения и splash
-├── docs/                        # Скриншоты для README
-└── src/
-    ├── screens/
-    │   ├── LibraryScreen.js     # Библиотека, импорт, вставка текста, «Открыть с помощью»
-    │   ├── ReaderScreen.js      # RSVP-читалка, контекст, оглавление
-    │   └── SettingsScreen.js    # Тема, скорость, шрифт, статистика
-    ├── parsers/
-    │   ├── index.js             # Определение формата (по имени и по содержимому)
-    │   ├── builder.js           # Общий сборщик: слова, абзацы, главы
-    │   ├── bytes.js             # base64, UTF-8/16, cp1251, KOI8-R без Buffer/TextDecoder
-    │   ├── markup.js            # Потоковый разбор HTML/XML без DOM
-    │   ├── txt.js · epub.js · fb2.js
-    │   ├── html.js              # Страница → текст статьи («режим чтения»)
-    │   └── pdf.js               # PDF → текст на чистом JS (Flate, ToUnicode, закладки)
-    ├── storage/
-    │   ├── library.js           # Книги, кэш разбора, прогресс
-    │   ├── fileStore.js         # Файлы книг (expo-file-system)
-    │   ├── fileStore.web.js     # То же для браузера (IndexedDB)
-    │   ├── settings.js          # Настройки
-    │   └── stats.js             # Статистика по дням, серия, график
-    ├── components/BookCover.js  # Обложка или цветная плашка
-    ├── content/welcome.js       # Встроенная книга-инструкция
-    ├── theme/ThemeContext.js    # Светлая / сепия / тёмная тема, шрифты
-    └── utils/                   # Тайминг RSVP, жесты, тактильный отклик, диалоги
+├── App.js                       # навигация и тема
+├── app.json                     # конфиг Expo: имя, иконка, «Открыть с помощью»
+├── src/
+│   ├── screens/                 # библиотека, читалка, настройки
+│   ├── parsers/                 # txt · epub · fb2 · pdf · html, кодировки, сборщик книги
+│   ├── storage/                 # книги и кэш разбора, прогресс, настройки, статистика
+│   ├── band/                    # протокол телефон ⇄ браслет
+│   ├── utils/rsvp.js            # опорная буква, ритм, знаки препинания, фразы
+│   └── content/welcome.js       # встроенная книга-инструкция
+├── modules/band-bridge/         # Expo-модуль: Xiaomi Wearable SDK (Kotlin)
+├── band/                        # приложение для браслета (Vela JS), тесты и стенд
+├── scripts/                     # adb-помощники, установка .rpk, пересборка APK
+└── docs/                        # скриншоты и оформление (docs/brand)
 ```
 
-### Стек
+</details>
 
-- **Expo SDK 54** + **React Native 0.81**
-- **@react-navigation/native-stack** — навигация
-- **expo-document-picker** + **expo-file-system** — импорт и хранение книг
-- **jszip** — распаковка EPUB и FB2.ZIP
-- **pako** — распаковка потоков PDF
-- **expo-haptics** + **expo-keep-awake** — UX-плюшки
+<details>
+<summary><b>Где хранятся данные</b></summary>
 
-### Про PDF
+<br/>
 
-PDF разбирается собственным парсером на чистом JS: потоки объектов, сжатие Flate/LZW/ASCII85, шрифты с таблицами ToUnicode, кириллица из LaTeX (`afii`-глифы), раскладка строк по координатам, склейка переносов, отсечение номеров страниц и колонтитулов, главы из закладок.
-
-Не открываются только **сканы без текстового слоя** и **зашифрованные PDF** — приложение честно об этом скажет. Для них лучше найти EPUB/FB2 или конвертировать через [Calibre](https://calibre-ebook.com/).
-
-### Где хранятся данные
-
-- **Книги:** `FileSystem.documentDirectory + 'books/'` — sandbox приложения
+- **Книги:** `FileSystem.documentDirectory + 'books/'`, песочница приложения
 - **Кэш разобранного текста:** рядом с книгой, `<id>.cache.json`
 - **Прогресс, настройки, статистика:** `AsyncStorage` (ключи `@rsvp:*`)
-- **Облако:** не используется. Всё на устройстве.
+- **Облако:** не используется, всё остаётся на устройстве
 
-### Лицензия
+</details>
 
-MIT — делайте форки, присылайте PR, используйте в своих проектах.
+## Стек
 
----
+<p>
+  <img alt="Expo" src="https://img.shields.io/badge/Expo%20SDK%2054-0B0B0B?style=flat-square&logo=expo&logoColor=F2F2EF" />
+  <img alt="React Native" src="https://img.shields.io/badge/React%20Native%200.81-0B0B0B?style=flat-square&logo=react&logoColor=F2F2EF" />
+  <img alt="Hermes" src="https://img.shields.io/badge/Hermes-0B0B0B?style=flat-square&logo=meta&logoColor=F2F2EF" />
+  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-0B0B0B?style=flat-square&logo=kotlin&logoColor=F2F2EF" />
+  <img alt="Xiaomi Vela JS" src="https://img.shields.io/badge/Xiaomi%20Vela%20JS-0B0B0B?style=flat-square&logo=xiaomi&logoColor=F2F2EF" />
+  <img alt="jszip" src="https://img.shields.io/badge/jszip-0B0B0B?style=flat-square" />
+  <img alt="pako" src="https://img.shields.io/badge/pako-0B0B0B?style=flat-square" />
+</p>
 
-## English
+Проект вдохновлён [rsvpnano](https://github.com/ionutdecebal/rsvpnano), миниатюрной RSVP-читалкой на ESP32.
 
-<table>
-  <tr>
-    <td><img src="docs/library.png" alt="Library" width="240" /></td>
-    <td><img src="docs/reader.png" alt="Reader" width="240" /></td>
-    <td><img src="docs/settings.png" alt="Settings" width="240" /></td>
-  </tr>
-  <tr>
-    <td align="center"><b>Library</b></td>
-    <td align="center"><b>Reader</b></td>
-    <td align="center"><b>Settings</b></td>
-  </tr>
-</table>
+Оформление страницы собрано по принципу «одна неподвижная точка» ([docs/brand/philosophy.md](docs/brand/philosophy.md)). Все картинки рисует скрипт `docs/brand/make_brand.py`.
 
-### What is RSVP
+## Лицензия
 
-**RSVP** (Rapid Serial Visual Presentation) is a reading method where words are displayed one at a time in the same screen position. The eye doesn't move along lines — that's the main source of fatigue in regular reading. Speed goes up from typical 200–250 WPM to 400–600 WPM without losing comprehension.
+MIT: делайте форки, присылайте PR, используйте в своих проектах.
 
-The red letter in each word is the **fixation point**. Anchor lines above and below help locate it. The technique is based on research by Spritz Inc. and reflects how the human retina actually works.
+<br/>
 
-Inspired by [rsvpnano](https://github.com/ionutdecebal/rsvpnano) — a miniature ESP32-based hardware RSVP reader.
-
-### Features
-
-- 📖 **Formats:** TXT, EPUB, FB2, FB2.ZIP, PDF (with a text layer) — all parsed in pure JS
-- 🔤 **Encodings:** UTF-8, UTF-16, windows-1251, KOI8-R
-- 📋 **Paste text** from the clipboard; 📲 **"Open with…"** from Telegram or any file manager
-- 🔗 **Articles by URL** with reader-mode extraction; 🖼 **covers** from EPUB/FB2
-- 🔠 **1–3 words per flash**, 🏋 **speed trainer** (+10 WPM per minute), 🎯 **daily goal**
-- ⚡ **RSVP reading** with the focus letter pinned to one spot, anchor ticks, auto-shrinking long words
-- 🎯 **Smart timing** for long words, numbers, punctuation and paragraph ends; 🚀 smooth ramp-up after pause
-- 👀 **Context on pause** — the surrounding paragraph, tap any word to jump there
-- 🗂 **Table of contents & scrubber** — chapters from EPUB/FB2, PDF bookmarks and "Chapter N" lines
-- 🎚️ **100–1000 WPM**, presets, ±25 buttons in the reader
-- 📊 **Per-book progress**, time-to-finish, "finished" mark; library search
-- 🌓 **Themes:** light / sepia / dark / system; three typefaces
-- 📈 **Stats:** words today, day streak 🔥, weekly chart, average speed, books finished
-- 🤚 **Gestures:** swipe left/right ±10 words, up/down by paragraph, tap to play/pause
-- ⚡ **Parsed-book cache**; 🌐 **works in the browser** too (IndexedDB storage)
-
-### Getting started
-
-#### Requirements
-
-- **Node.js 20+** ([download](https://nodejs.org/))
-- **Expo Go** on your phone (free on App Store / Google Play) — for development
-- **Account on [expo.dev](https://expo.dev)** — for building APK/IPA via EAS
-
-#### Install
-
-```bash
-git clone https://github.com/strongded90x/rsvp-reader.git
-cd rsvp-reader
-npm install
-npx expo start
-```
-
-A QR code appears in the terminal. Open Expo Go on your phone, scan it, and the app will launch.
-
-> ⚠️ Phone and computer must be on the same Wi-Fi. If they don't connect, try `npx expo start --tunnel`.
-
-#### Build Android APK
-
-```bash
-npm install -g eas-cli
-eas login
-eas build --platform android --profile preview
-```
-
-After ~15 minutes you'll get an email with the `.apk` link. Install on your phone (allow installs from unknown sources).
-
-#### Build iOS
-
-Requires an Apple Developer account ($99/year):
-
-```bash
-eas build --platform ios --profile preview
-```
-
-### Project structure
-
-See the Russian section above — the file layout is the same.
-
-### Tech stack
-
-- **Expo SDK 54** + **React Native 0.81**
-- **@react-navigation/native-stack** — navigation
-- **expo-document-picker** + **expo-file-system** — file import and storage
-- **jszip** — EPUB and FB2.ZIP unpacking
-- **pako** — PDF stream decompression
-- **expo-haptics** + **expo-keep-awake** — UX polish
-
-### About PDF
-
-PDFs are parsed by a built-in pure-JS extractor (object streams, Flate/LZW/ASCII85, ToUnicode CMaps, LaTeX Cyrillic glyph names, line layout, de-hyphenation, header/footer removal, bookmarks as chapters). Scanned PDFs without a text layer and encrypted PDFs are not supported — the app tells you so.
-
-### Where data is stored
-
-- **Book files:** `FileSystem.documentDirectory + 'books/'` — app sandbox
-- **Progress and settings:** `AsyncStorage` (keys `@rsvp:*`)
-- **Cloud:** none. Everything stays on-device.
-
-### License
-
-MIT — fork it, send PRs, use it in your own projects.
-
----
-
-<div align="center">
-  <p>Built with ❤️ for slow readers who want to read more</p>
-</div>
+<p align="center">
+  <sub>Сделано для тех, кто читает медленно, но хочет читать больше</sub>
+</p>

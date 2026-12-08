@@ -21,6 +21,7 @@
 | `scripts/phone.sh`, `scripts/install-rpk-notify.sh` | adb-помощники и установка `.rpk` на браслет |
 | `scripts/repack-apk.py` | выпуск APK без Gradle, когда менялся только JS (см. «Команды») |
 | `docs/CODEX_TZ_BAND.md` | исходное ТЗ по браслету (протокол описан там подробно) |
+| `docs/brand/`, `docs/screens/` | оформление README: `make_brand.py` рисует hero/social-preview, `reading.gif`, `showcase.png`, `band.png` (Pillow, Segoe UI + IBM Plex Mono из `fonts/`); принцип — `philosophy.md`. Скриншоты — веб-версия 390×844 @3x, тёмная тема |
 
 ## Команды
 - Веб-превью телефона: `npx expo start --web` (данные в IndexedDB).
