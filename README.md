@@ -2,17 +2,18 @@
   <img src="docs/brand/hero.png" alt="RSVP Reader — слева путь взгляда по строкам при обычном чтении, справа слова, выровненные по одной красной опорной букве" width="100%" />
 </p>
 
-<h3 align="center">Читайте в 2–3 раза быстрее: по одному слову, в одной точке экрана.<br/>На телефоне и на запястье.</h3>
+<h3 align="center">Читайте в 2–3 раза быстрее: по одному слову, в одной точке экрана.<br/>На телефоне, на запястье и на компьютере.</h3>
 
 <p align="center">
   <a href="https://github.com/strongded90x/rsvp-reader/releases/latest"><img alt="Скачать последнюю версию" src="https://img.shields.io/github/v/release/strongded90x/rsvp-reader?style=for-the-badge&label=%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C&logo=android&logoColor=F2F2EF&labelColor=0B0B0B&color=FF5A5A" height="40" /></a>
   <br/>
-  <sub>APK для телефона (Android 7.0+) · RPK для Xiaomi Smart Band 10</sub>
+  <sub>APK для телефона (Android 7.0+) · RPK для Xiaomi Smart Band 10 · EXE для Windows</sub>
 </p>
 
 <p align="center">
   <img alt="Android" src="https://img.shields.io/badge/Android-1A1A1A?style=for-the-badge&logo=android&logoColor=FF5A5A&labelColor=0B0B0B" />
   <img alt="Xiaomi Smart Band 10" src="https://img.shields.io/badge/Xiaomi%20Smart%20Band%2010-1A1A1A?style=for-the-badge&logo=xiaomi&logoColor=FF5A5A&labelColor=0B0B0B" />
+  <a href="desktop/README.md"><img alt="Windows" src="https://img.shields.io/badge/Windows-1A1A1A?style=for-the-badge&logo=windows&logoColor=FF5A5A&labelColor=0B0B0B" /></a>
   <img alt="Expo SDK 54" src="https://img.shields.io/badge/Expo-SDK%2054-1A1A1A?style=for-the-badge&logo=expo&logoColor=F2F2EF&labelColor=0B0B0B" />
   <img alt="React Native 0.81" src="https://img.shields.io/badge/React%20Native-0.81-1A1A1A?style=for-the-badge&logo=react&logoColor=F2F2EF&labelColor=0B0B0B" />
   <img alt="MIT" src="https://img.shields.io/badge/license-MIT-1A1A1A?style=for-the-badge&labelColor=0B0B0B" />
@@ -22,6 +23,7 @@
   <a href="#почему-это-быстрее"><b>Как это работает</b></a> &nbsp;·&nbsp;
   <a href="#возможности"><b>Возможности</b></a> &nbsp;·&nbsp;
   <a href="#браслет-xiaomi-smart-band-10"><b>Браслет</b></a> &nbsp;·&nbsp;
+  <a href="#на-компьютере"><b>Windows</b></a> &nbsp;·&nbsp;
   <a href="#установка"><b>Установка</b></a> &nbsp;·&nbsp;
   <a href="README.en.md"><b>English</b></a>
 </p>
@@ -141,9 +143,19 @@
 
 </details>
 
+## На компьютере
+
+<p align="center">
+  <a href="desktop/README.md"><img src="docs/brand/desktop-hero.png" alt="RSVP Reader для Windows — окно читалки со словом «строкам,» на рисках и абзацем с подсвеченным словом" width="100%" /></a>
+</p>
+
+**RSVP Reader для Windows** — один exe примерно на 1 МБ, без установки зависимостей. Книги можно перетащить в окно, а статью — вставить ссылкой через <kbd>Ctrl</kbd>+<kbd>V</kbd>. Пока вы читаете, панели и курсор прячутся. Опорная буква стоит на рисках с точностью до пикселя, темп ровный от первой страницы до последней. Есть клавиши на всё, весь экран и три темы, а заголовок окна красится под тему. Парсеры и логика показа общие с телефоном.
+
+<p align="center"><a href="desktop/README.md"><b>Подробнее о версии для Windows →</b></a></p>
+
 ## Установка
 
-**Готовые файлы** лежат в [Releases](https://github.com/strongded90x/rsvp-reader/releases/latest): `RSVP-Reader-*.apk` для телефона (Android 7.0+, 64-битный ARM) и `RSVP-band-*.rpk` для браслета. Откройте APK на телефоне и разрешите установку из этого источника. Новая версия встаёт поверх старой, библиотека и прогресс сохраняются.
+**Готовые файлы** лежат в [Releases](https://github.com/strongded90x/rsvp-reader/releases/latest): `RSVP-Reader-*.apk` для телефона (Android 7.0+, 64-битный ARM), `RSVP-band-*.rpk` для браслета и `RSVP-Reader-*.exe` для Windows ([как установить](desktop/README.md#установка)). Откройте APK на телефоне и разрешите установку из этого источника. Новая версия встаёт поверх старой, библиотека и прогресс сохраняются.
 
 **Из исходников:**
 
@@ -224,6 +236,7 @@ rsvp-reader/
 │   └── content/welcome.js       # встроенная книга-инструкция
 ├── modules/band-bridge/         # Expo-модуль: Xiaomi Wearable SDK (Kotlin)
 ├── band/                        # приложение для браслета (Vela JS), тесты и стенд
+├── desktop/                     # версия для Windows: WebView2 + C#, один exe
 ├── scripts/                     # adb-помощники, установка .rpk, пересборка APK
 └── docs/                        # скриншоты и оформление (docs/brand)
 ```

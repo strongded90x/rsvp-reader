@@ -1,6 +1,6 @@
 // Движок показа слов. Время считается от общей «метрономной» линии (performance.now),
 // поэтому задержки таймера не накапливаются и темп ровный на всей книге.
-import { chunkEnd, phraseDuration } from '../../src/utils/rsvp.js';
+import { phraseAt, phraseDuration } from '../../src/utils/rsvp.js';
 
 const RAMP_WORDS = 6;
 
@@ -29,9 +29,19 @@ export class Player {
     return this.c.words.length;
   }
 
+  /** Показ с токена i: слова вместе с приклеенными знаками препинания (общая логика с телефоном). */
   phraseAt(i) {
-    const end = chunkEnd(this.c.words, this.c.breaks, i, this.getChunk());
-    return { start: i, end, text: this.c.words.slice(i, end).join(' ') };
+    return phraseAt(this.c.words, this.c.breaks, i, this.getChunk());
+  }
+
+  /** Начало предыдущего показа (одно слово назад, знаки не считаются). */
+  prevStart(i = this.idx) {
+    const cur = this.phraseAt(i).start;
+    for (let j = Math.min(i, cur) - 1; j >= 0; j--) {
+      const s = phraseAt(this.c.words, this.c.breaks, j, 1).start;
+      if (s < cur && phraseAt(this.c.words, this.c.breaks, j, 1).parts.length) return s;
+    }
+    return 0;
   }
 
   show(i = this.idx) {
@@ -70,7 +80,7 @@ export class Player {
   schedule() {
     const p = this.phraseAt(this.idx);
     let ms = phraseDuration({
-      words: this.c.words.slice(p.start, p.end),
+      words: p.parts.length ? p.parts : [''],
       wpm: this.getWpm(),
       nextIsParagraphStart: this.c.breaks.has(p.end),
     });

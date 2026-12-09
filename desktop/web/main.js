@@ -673,7 +673,7 @@ $('#reader').addEventListener(
     e.preventDefault();
     const p = reader.player;
     if (e.deltaY > 0) step(p.end - p.idx);
-    else step(-1);
+    else step(p.prevStart() - p.idx);
   },
   { passive: false }
 );
@@ -827,8 +827,8 @@ addEventListener('keydown', (e) => {
   const k = e.key;
   const handled = {
     ' ': () => reader.player.toggle(),
-    ArrowLeft: () => (e.ctrlKey ? paragraph(-1) : step(e.shiftKey ? -1 : -10)),
-    ArrowRight: () => (e.ctrlKey ? paragraph(1) : step(e.shiftKey ? 1 : 10)),
+    ArrowLeft: () => (e.ctrlKey ? paragraph(-1) : e.shiftKey ? step(reader.player.prevStart() - reader.player.idx) : step(-10)),
+    ArrowRight: () => (e.ctrlKey ? paragraph(1) : step(e.shiftKey ? reader.player.end - reader.player.idx : 10)),
     ArrowUp: () => speed(25),
     ArrowDown: () => speed(-25),
     '[': () => chapter(-1),

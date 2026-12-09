@@ -1,6 +1,6 @@
 {
   "name": "rsvp-reader-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "RSVP Reader для Windows: WebView2-оболочка + общий парсер книг",
   "scripts": {

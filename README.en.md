@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/strongded90x/rsvp-reader/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/github/v/release/strongded90x/rsvp-reader?style=for-the-badge&label=Download&logo=android&logoColor=F2F2EF&labelColor=0B0B0B&color=FF5A5A" height="40" /></a>
   <br/>
-  <sub>APK for the phone (Android 7.0+) · RPK for Xiaomi Smart Band 10</sub>
+  <sub>APK for the phone (Android 7.0+) · RPK for Xiaomi Smart Band 10 · EXE for Windows</sub>
 </p>
 
 <p align="center">
@@ -22,6 +22,7 @@
   <a href="#why-its-faster"><b>How it works</b></a> &nbsp;·&nbsp;
   <a href="#features"><b>Features</b></a> &nbsp;·&nbsp;
   <a href="#xiaomi-smart-band-10"><b>Band</b></a> &nbsp;·&nbsp;
+  <a href="#on-the-desktop"><b>Windows</b></a> &nbsp;·&nbsp;
   <a href="#getting-started"><b>Getting started</b></a> &nbsp;·&nbsp;
   <a href="README.md"><b>Русский</b></a>
 </p>
@@ -82,6 +83,14 @@ Tap ⌚ next to a book and reading continues on the band from the same place. Th
 | **Swipe from the left edge** | exit, keeping your place |
 
 Installing the `.rpk` uses Notify for Xiaomi; see the Russian README for the step-by-step guide and `scripts/install-rpk-notify.sh`.
+
+## On the desktop
+
+<p align="center">
+  <a href="desktop/README.md"><img src="docs/brand/desktop-hero.png" alt="RSVP Reader for Windows — the reader window with a word on the anchor marks and the paragraph below" width="100%" /></a>
+</p>
+
+**RSVP Reader for Windows** is a single ~1 MB exe with nothing else to install. Drop a book into the window or paste an article link with <kbd>Ctrl</kbd>+<kbd>V</kbd>. While you read, the controls and the cursor fade away. The focus letter is pixel-exact on the marks, and the pace stays steady from the first page to the last. You also get full keyboard control, full screen, three themes and a title bar that follows the theme. Parsers and display logic are shared with the phone app. Details (in Russian): [desktop/README.md](desktop/README.md).
 
 ## Getting started
 
