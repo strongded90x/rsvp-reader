@@ -10,6 +10,7 @@
 ## Где что
 | Путь | Что |
 |---|---|
+| `desktop/` | **версия для Windows** (WebView2 + C#, один exe ~1 МБ, общие парсеры); см. `desktop/README.md`, сборка `cd desktop && node build.mjs` |
 | `src/screens/ReaderScreen.js` | читалка, движок воспроизведения на ref-ах, интеграция с браслетом |
 | `src/screens/LibraryScreen.js`, `SettingsScreen.js` | библиотека, настройки (секция «Браслет Xiaomi») |
 | `src/parsers/` | bytes/markup/builder + txt/epub/fb2/pdf/html; `index.js` — определение формата |
